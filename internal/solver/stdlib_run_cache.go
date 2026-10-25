@@ -333,6 +333,9 @@ func (c *checker) fork(source ModuleSource, groupSource GroupSource, groups Pack
 	f.pendingFlows = nil
 	f.paramByVar = maps.Clone(c.paramByVar)
 	f.unsettledParams = maps.Clone(c.unsettledParams)
+	f.boundGlobalFiles = c.boundGlobalFiles.Clone()
+	// sources memoizes what c's own source returned, and the fork reads through source.
+	f.sources = nil
 
 	// Whether each held diagnostic is reported is the run's own.
 	f.heldLoadErrs = make(map[string]*heldLoadErrors, len(c.heldLoadErrs))
