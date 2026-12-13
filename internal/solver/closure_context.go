@@ -28,7 +28,7 @@ func (c *checker) setClosureContext(e ast.Expr, ctx soltype.Type) {
 	c.setContextParamTypes(fe, c.contextParamTypes(fn, len(fe.Params), nil))
 }
 
-// setContextParamTypes records types as the context parameter types of fe, one per parameter
+// setContextParamTypes records `types` as the context parameter types of fe, one per parameter
 // of fe and nil where the context gives that parameter none. Nothing is recorded when every
 // entry is nil.
 func (c *checker) setContextParamTypes(fe *ast.FuncExpr, types []soltype.Type) {
@@ -44,8 +44,8 @@ func (c *checker) setContextParamTypes(fe *ast.FuncExpr, types []soltype.Type) {
 	}
 }
 
-// takeContextParamTypes returns the context parameter types recorded for node and removes
-// them, so a later inference of the same node starts without them. It returns nil when node
+// takeContextParamTypes returns the context parameter types recorded for `node` and removes
+// them, so a later inference of the same node starts without them. It returns nil when `node`
 // is not a function expression or has none recorded.
 func (c *checker) takeContextParamTypes(node ast.Node) []soltype.Type {
 	fe, ok := node.(*ast.FuncExpr)
@@ -67,11 +67,11 @@ func (c *checker) contextFuncType(t soltype.Type) (*soltype.FuncType, bool) {
 	return fn, ok
 }
 
-// contextParamTypes returns the settled type fn gives each of a closure's n parameters. shared
+// contextParamTypes returns the settled type fn gives each of a closure's n parameters. `shared`
 // holds the inference variables that something other than the closure can still give a lower
 // bound, and may be nil. An entry is nil in these cases:
 //   - fn has no plain parameter at that position.
-//   - The type holds a variable in shared, whose lower bounds are not yet all it will hold.
+//   - The type holds a variable in `shared`, whose lower bounds are not yet all it will hold.
 //   - The type holds one of fn's own type or lifetime parameters, which only a check of the
 //     closure against fn may choose.
 //   - settledContextType cannot read the type.
@@ -108,7 +108,7 @@ func namesLifetimeParam(fn *soltype.FuncType, t soltype.Type) bool {
 	return false
 }
 
-// holdsVarOf reports whether t holds a variable in shared or one of fn's own type parameters.
+// holdsVarOf reports whether t holds a variable in `shared` or one of fn's own type parameters.
 func holdsVarOf(t soltype.Type, fn *soltype.FuncType, shared set.Set[*soltype.TypeVarType]) bool {
 	for _, v := range typeVarsIn(t) {
 		if shared.Contains(v) {
@@ -225,7 +225,7 @@ func (c *checker) sameType(a, b soltype.Type) bool {
 // setArgClosureContexts records the context of each function expression among e's arguments.
 // A single signature gives a closure argument the parameter types of the callback type at the
 // argument's position. An overload set gives it the parameter types its arms agree on, as
-// overloadContextParamTypes computes. An argument preset holds is not inferred, so it gets
+// overloadContextParamTypes computes. An argument `preset` holds is not inferred, so it gets
 // no context.
 func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, preset map[ast.Expr]soltype.Type) {
 	for i, a := range e.Args {
@@ -245,9 +245,9 @@ func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, pres
 				continue
 			}
 			// Another argument fills a variable in another parameter, and the closure's own
-			// result fills one in the slot's return or throws. Either can add a lower bound
+			// result fills one in `slot`'s return or throws. Either can add a lower bound
 			// after the body is checked, so a parameter type holding such a variable is left
-			// to the check of the closure against the slot.
+			// to the check of the closure against `slot`.
 			others := []soltype.Type{slot.Ret, slot.Throws}
 			for j, p := range target.fn.Params {
 				if j != i {
@@ -304,7 +304,7 @@ func (c *checker) declaredPlaceType(scope *Scope, e ast.Expr) (soltype.Type, boo
 	return nil, false
 }
 
-// declaredFieldType returns the declared type of the field name on the type the place obj
+// declaredFieldType returns the declared type of the field `name` on the type the place obj
 // was declared with, as declaredPlaceType reads it.
 func (c *checker) declaredFieldType(scope *Scope, obj ast.Expr, name string) (soltype.Type, bool) {
 	t, ok := c.declaredPlaceType(scope, obj)

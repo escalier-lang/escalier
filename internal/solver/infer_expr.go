@@ -664,7 +664,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// FuncParam below.
 		pat, rest, optional := c.restParamSlot(p, i == len(sig.Params)-1)
 		// An unannotated parameter the closure's context types is bound at that type, so the
-		// body is checked against what the parameter receives. contextual marks such a
+		// body is checked against what the parameter receives. `contextual` marks such a
 		// parameter. Its type belongs to the context, so it gets no provenance of its own.
 		//
 		// A borrow is bound at a copy with a lifetime of its own, as an unannotated borrow
