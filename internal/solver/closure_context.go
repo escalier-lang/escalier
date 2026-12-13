@@ -6,10 +6,13 @@ import (
 	"github.com/escalier-lang/escalier/internal/soltype"
 )
 
-// A closure's context is the function type the closure flows into: the parameter type of the
-// call argument it fills, the annotation of the binding it initializes, the type of the field
-// or element it is stored into, or the written return type of the function it is returned
-// from. A context parameter type is the type the context gives the closure's parameter at one
+// A closure's context is the function type the closure flows into. It is one of these:
+//   - the parameter type of the call argument the closure fills
+//   - the annotation of the binding the closure initializes
+//   - the type of the field or element the closure is stored into
+//   - the written return type of the function the closure is returned from
+//
+// A context parameter type is the type the context gives the closure's parameter at one
 // position. inferFunc binds an unannotated parameter at its context parameter type, so the
 // body is checked against the type the parameter will receive.
 
