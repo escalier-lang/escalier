@@ -25,7 +25,7 @@ func (c *checker) setClosureContext(e ast.Expr, ctx soltype.Type) {
 	if !ok {
 		return
 	}
-	c.setContextParamTypes(fe, c.contextParamTypes(fn, len(fe.Params)))
+	c.setContextParamTypes(fe, c.contextParamTypes(fn, len(fe.Params), nil))
 }
 
 // setContextParamTypes records types as the context parameter types of fe, one per parameter
@@ -67,17 +67,21 @@ func (c *checker) contextFuncType(t soltype.Type) (*soltype.FuncType, bool) {
 	return fn, ok
 }
 
-// contextParamTypes returns the settled type fn gives each of a closure's n parameters. An
-// entry is nil for a position fn has no plain parameter at, for a type settledContextType
-// cannot read, and for a type naming one of fn's own lifetime parameters, which only a check
-// of the closure against fn may choose.
-func (c *checker) contextParamTypes(fn *soltype.FuncType, n int) []soltype.Type {
+// contextParamTypes returns the settled type fn gives each of a closure's n parameters. shared
+// holds the inference variables that something other than the closure can still give a lower
+// bound, and may be nil. An entry is nil in these cases:
+//   - fn has no plain parameter at that position.
+//   - The type holds a variable in shared, whose lower bounds are not yet all it will hold.
+//   - The type holds one of fn's own type or lifetime parameters, which only a check of the
+//     closure against fn may choose.
+//   - settledContextType cannot read the type.
+func (c *checker) contextParamTypes(fn *soltype.FuncType, n int, shared set.Set[*soltype.TypeVarType]) []soltype.Type {
 	types := make([]soltype.Type, n)
 	for i := 0; i < n && i < len(fn.Params); i++ {
 		if fn.Params[i].Rest {
 			break
 		}
-		if namesLifetimeParam(fn, fn.Params[i].Type) {
+		if namesLifetimeParam(fn, fn.Params[i].Type) || holdsVarOf(fn.Params[i].Type, fn, shared) {
 			continue
 		}
 		if t, ok := c.settledContextType(fn.Params[i].Type); ok {
@@ -102,6 +106,35 @@ func namesLifetimeParam(fn *soltype.FuncType, t soltype.Type) bool {
 		}
 	}
 	return false
+}
+
+// holdsVarOf reports whether t holds a variable in shared or one of fn's own type parameters.
+func holdsVarOf(t soltype.Type, fn *soltype.FuncType, shared set.Set[*soltype.TypeVarType]) bool {
+	for _, v := range typeVarsIn(t) {
+		if shared.Contains(v) {
+			return true
+		}
+		for _, tp := range fn.TypeParams {
+			if tp.Var == v {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// typeVarSet returns every type variable reachable from ts, as typeVarsIn reads them.
+func typeVarSet(ts ...soltype.Type) set.Set[*soltype.TypeVarType] {
+	vars := set.NewSet[*soltype.TypeVarType]()
+	for _, t := range ts {
+		if t == nil {
+			continue
+		}
+		for _, v := range typeVarsIn(t) {
+			vars.Add(v)
+		}
+	}
+	return vars
 }
 
 // settledContextType returns t with each inference variable in it replaced by the join of its
@@ -138,7 +171,9 @@ func hasInferenceVar(t soltype.Type) bool {
 // overloadContextParamTypes returns the context parameter types the arms of b give the closure
 // argument at position i of a call with n arguments, for a closure of m parameters. Only the
 // arms that accept n arguments count. A parameter gets a type only when every such arm gives
-// it a settled type and all of those types are equal. Any other parameter gets nil.
+// it a type holding no variable of the arm and all of those types are equal. Any other
+// parameter gets nil. An arm is read without instantiating it, so a variable in it is one the
+// arm quantifies or captures, and no lower bound it has yet speaks for this call.
 func (c *checker) overloadContextParamTypes(b ValueBinding, n, i, m int) []soltype.Type {
 	var agreed []soltype.Type
 	for _, s := range b.Schemes {
@@ -149,7 +184,7 @@ func (c *checker) overloadContextParamTypes(b ValueBinding, n, i, m int) []solty
 		var types []soltype.Type
 		if i < len(arm.Params) && !arm.Params[i].Rest {
 			if fn, ok := c.contextFuncType(arm.Params[i].Type); ok {
-				types = c.contextParamTypes(fn, m)
+				types = c.contextParamTypes(fn, m, typeVarSet(arm))
 			}
 		}
 		if types == nil {
@@ -187,8 +222,8 @@ func (c *checker) sameType(a, b soltype.Type) bool {
 }
 
 // setArgClosureContexts records the context of each function expression among e's arguments.
-// A single signature gives a closure argument the parameter type at the argument's position.
-// An overload set gives it the parameter types its arms agree on, as
+// A single signature gives a closure argument the parameter types of the callback type at the
+// argument's position. An overload set gives it the parameter types its arms agree on, as
 // overloadContextParamTypes computes. An argument preset holds is not inferred, so it gets
 // no context.
 func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, preset map[ast.Expr]soltype.Type) {
@@ -204,7 +239,21 @@ func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, pres
 		case target.overloads != nil:
 			c.setContextParamTypes(fe, c.overloadContextParamTypes(*target.overloads, len(e.Args), i, len(fe.Params)))
 		case target.fn != nil && i < len(target.fn.Params) && !target.fn.Params[i].Rest:
-			c.setClosureContext(fe, target.fn.Params[i].Type)
+			slot, ok := c.contextFuncType(target.fn.Params[i].Type)
+			if !ok {
+				continue
+			}
+			// Another argument fills a variable in another parameter, and the closure's own
+			// result fills one in the slot's return or throws. Either can add a lower bound
+			// after the body is checked, so the lower bounds such a variable already has, as a
+			// binder bound in place carries from its declaration, are not all it will hold.
+			others := []soltype.Type{slot.Ret, slot.Throws}
+			for j, p := range target.fn.Params {
+				if j != i {
+					others = append(others, p.Type)
+				}
+			}
+			c.setContextParamTypes(fe, c.contextParamTypes(slot, len(fe.Params), typeVarSet(others...)))
 		}
 	}
 }

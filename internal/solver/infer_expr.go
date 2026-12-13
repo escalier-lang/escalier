@@ -667,8 +667,11 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// body is checked against what the parameter receives. contextual marks such a
 		// parameter. Its type belongs to the context, so it gets no provenance of its own.
 		//
-		// A borrow is bound at a copy, so an error about what the body does with the borrow
-		// blames the body's use of the parameter rather than the context's annotation. In
+		// A borrow is bound at a copy with a lifetime of its own, as an unannotated borrow
+		// parameter would mint. The check of the closure against its context relates that
+		// lifetime to the context's, and returnElision counts it as an input. The copy carries
+		// no provenance, so an error about what the body does with the borrow blames the body's
+		// use of the parameter. In
 		// `val f: fn (b: &Box) -> number = fn (b) { val owned: Box = b ... }` the error is
 		// reported at the `b` the body moves.
 		var pt soltype.Type
@@ -677,7 +680,9 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			pt, contextual = contextTypes[i], true
 			if ref, isRef := pt.(*soltype.RefType); isRef {
 				cp := *ref
+				cp.Lt = c.ctx.freshLifetime(lvl)
 				pt = &cp
+				c.addContextBorrow(&cp)
 			}
 		} else {
 			pt, written = c.writtenParamType(declScope, p, lvl)
@@ -4503,6 +4508,15 @@ func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Ty
 			c.ctx.markRigidReadVar(fieldVar)
 			return soltype.NewRef(false, recvLt, fieldVar)
 		}
+		// A `&mut` field read through an immutable borrow of a context-typed parameter lends an
+		// immutable borrow at the receiver's lifetime. That is the reading the parameter has
+		// when it is a variable bounded by the context, so a closure body cannot write through
+		// `x.m` off `x: &C` for `m: &'a mut Box` whichever way `x` got its type.
+		if ref, isRef := recv.(*soltype.RefType); isRef && !recvMut && c.contextBorrows.Contains(ref) {
+			if field, isRef := prop.Type.(*soltype.RefType); isRef && field.Mut {
+				return &soltype.RefType{Mut: false, Lt: recvLt, Inner: field.Inner}
+			}
+		}
 		if borrow, ok := c.fieldBorrow(prop.Type, fieldVar, recvMut, recvLt, lvl); ok {
 			// The borrow wraps fieldVar rather than the declared field type. A read off
 			// the borrow, as `.y` in `p.x.y`, still reads the declared field type.
@@ -4520,6 +4534,14 @@ func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Ty
 		return newUnion(nil, []soltype.Type{borrow, &soltype.UndefinedType{}})
 	}
 	return fieldVar
+}
+
+// addContextBorrow adds ref to contextBorrows.
+func (c *checker) addContextBorrow(ref *soltype.RefType) {
+	if c.contextBorrows == nil {
+		c.contextBorrows = set.NewSet[*soltype.RefType]()
+	}
+	c.contextBorrows.Add(ref)
 }
 
 // addUnannotatedParamVar adds v to unannotatedParamVars.

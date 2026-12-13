@@ -203,3 +203,66 @@ func TestClosureParamFromObjectKeys(t *testing.T) {
 	require.Empty(t, errorMessagesOf(res.Errors))
 	require.Equal(t, "Array<number>", soltype.Print(inferredValueType(t, res.Scope, "vals")))
 }
+
+// TestClosureParamContextLeftToTheCheck covers contexts that leave a parameter a variable, and
+// one that types a parameter for an elided return. A variable parameter is related to its
+// context by the check of the closure against the context after the body.
+func TestClosureParamContextLeftToTheCheck(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		src     string
+		binding string
+		want    string
+		errs    []string
+	}{
+		{
+			// The arguments `1` and `2` reach `T` only after the closure is inferred.
+			name: "LaterArgumentFillsTheVariable",
+			src: `
+declare fn apply2<T>(a: T, f: fn (x: T) -> number, b: T) -> number
+val got = apply2(1, fn (x) { return 0 }, 2)`,
+			binding: "got",
+			want:    "number",
+		},
+		{
+			// The closure's result reaches `T`, so `T`'s lower bounds are not all it holds.
+			name: "ClosureResultFillsTheVariable",
+			src: `
+declare fn apply<T>(a: T, f: fn (x: T) -> T) -> T
+val got = apply(1, fn (x) { return "s" })`,
+			binding: "got",
+			want:    `1 | "s"`,
+		},
+		{
+			// `n` takes `number` from the annotation, and `x` keeps a variable since its type
+			// is the annotation's own `T`.
+			name:    "GenericAnnotationTypesItsOtherParameters",
+			src:     `val got: fn <T>(x: T, n: number) -> T = fn (x, n) { val m: string = n return x }`,
+			binding: "got",
+			want:    "fn <T>(x: T, n: number) -> T",
+			errs:    []string{"5:69-5:70: cannot constrain number <: string"},
+		},
+		{
+			// The context's borrow binds `b` at a lifetime of its own, which the closure's
+			// written `-> &Box` takes as its only input.
+			name:    "BorrowParameterIsAnElisionInput",
+			src:     `val got: fn (b: &Box) -> &Box = fn (b) -> &Box { return b }`,
+			binding: "got",
+			want:    "fn <'a>(b: &'a Box) -> &'a Box",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			values, _, errs := inferSource(t, closureContextPrelude+tt.src)
+			if tt.errs == nil {
+				require.Empty(t, messagesWithSpan(t, errs))
+			} else {
+				require.Equal(t, tt.errs, messagesWithSpan(t, errs))
+			}
+			require.Equal(t, tt.want, values[tt.binding])
+		})
+	}
+}
