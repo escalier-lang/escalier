@@ -1,0 +1,7 @@
+// `keys` reads its argument through an immutable borrow, so an immutable binding is
+// accepted. Its result is `Array<keyof T>`, which is the declared key union for an exact
+// object such as `{x: number, y: number}` and `string` for an inexact one, since an
+// inexact object can hold keys its type does not list.
+export declare class Object {
+    static keys<T>(o: &T) -> Array<keyof T>,
+}
