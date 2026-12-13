@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/escalier-lang/escalier/internal/soltype"
@@ -108,7 +109,7 @@ func TestObjectKeysChecksAgainstAnAnnotation(t *testing.T) {
 			name: "TypeParameterArgumentIsRejected",
 			src: `import "std:object"
 				fn f<T>(o: &T) -> Array<string> { return object.Object.keys(o) }`,
-			errors: []string{"cannot constrain keyof t27 <: string"},
+			errors: []string{"cannot constrain keyof tN <: string"},
 		},
 		{
 			// A `keyof T` over a declared type parameter has no lower bounds to read, so it stays
@@ -132,8 +133,22 @@ func TestObjectKeysChecksAgainstAnAnnotation(t *testing.T) {
 			if tt.errors == nil {
 				require.Empty(t, errorMessagesOf(res.Errors))
 			} else {
-				require.Equal(t, tt.errors, errorMessagesOf(res.Errors))
+				// A message can name an inference variable, whose number depends on how many
+				// variables the stdlib run created first.
+				require.Equal(t, tt.errors, withVarNumbersErased(errorMessagesOf(res.Errors)))
 			}
 		})
 	}
+}
+
+// inferenceVarName matches an inference variable as a message prints it, such as `t27`.
+var inferenceVarName = regexp.MustCompile(`\bt[0-9]+\b`)
+
+// withVarNumbersErased returns msgs with each inference variable written `tN`.
+func withVarNumbersErased(msgs []string) []string {
+	out := make([]string, len(msgs))
+	for i, m := range msgs {
+		out[i] = inferenceVarName.ReplaceAllString(m, "tN")
+	}
+	return out
 }
