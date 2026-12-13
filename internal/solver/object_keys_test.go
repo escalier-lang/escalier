@@ -57,3 +57,83 @@ func TestObjectKeysFollowsExactness(t *testing.T) {
 func reducedOperators(info *Info, t soltype.Type) soltype.Type {
 	return t.Accept(&levelReducer{eval: newTypeEvaluator(info.ctx, newSeenPairs())}, soltype.Positive)
 }
+
+// TestObjectKeysChecksAgainstAnAnnotation covers `Object.keys` results checked against an annotated
+// binding during solving, where constrain decides `keyof α <: X` through the key set of α's lower
+// bounds.
+func TestObjectKeysChecksAgainstAnAnnotation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		src    string
+		errors []string
+	}{
+		{
+			name: "ExactObjectGivesItsKeys",
+			src: `import "std:object"
+				declare val p: {x: number, y: number}
+				val got: Array<"x" | "y"> = object.Object.keys(p)`,
+		},
+		{
+			name: "ExactObjectKeysAreStrings",
+			src: `import "std:object"
+				declare val p: {x: number, y: number}
+				val got: Array<string> = object.Object.keys(p)`,
+		},
+		{
+			name: "ExactObjectGivesNoMoreThanItsKeys",
+			src: `import "std:object"
+				declare val p: {x: number, y: number}
+				val got: Array<"x"> = object.Object.keys(p)`,
+			errors: []string{`cannot constrain "y" <: "x"`},
+		},
+		{
+			name: "InexactObjectGivesString",
+			src: `import "std:object"
+				declare val p: {x: number, y: number, ...}
+				val got: Array<string> = object.Object.keys(p)`,
+		},
+		{
+			name: "InexactObjectGivesMoreThanItsKeys",
+			src: `import "std:object"
+				declare val p: {x: number, y: number, ...}
+				val got: Array<"x" | "y"> = object.Object.keys(p)`,
+			errors: []string{`cannot constrain string <: "x" | "y"`},
+		},
+		{
+			// The argument's lower bound is the skolem of T, whose key set stays residual, so the
+			// constraint is checked against the inert `keyof` and rejected. A T may carry number or
+			// symbol keys, which `string` excludes.
+			name: "TypeParameterArgumentIsRejected",
+			src: `import "std:object"
+				fn f<T>(o: &T) -> Array<string> { return object.Object.keys(o) }`,
+			errors: []string{"cannot constrain keyof t27 <: string"},
+		},
+		{
+			// A `keyof T` over a declared type parameter has no lower bounds to read, so it stays
+			// residual and the constraint is rejected.
+			name:   "KeyofOverATypeParameterIsRejected",
+			src:    `fn f<T>(k: keyof T) -> string { return k }`,
+			errors: []string{"cannot constrain keyof T <: string"},
+		},
+		{
+			name: "UnannotatedResultReducesWhereItIsChecked",
+			src: `import "std:object"
+				declare val p: {x: number, y: number}
+				val keys = object.Object.keys(p)
+				val got: Array<"x" | "y"> = keys`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := InferModuleAgainstStdlib(parseModule(t, tt.src), committedTree, Options{})
+			if tt.errors == nil {
+				require.Empty(t, errorMessagesOf(res.Errors))
+			} else {
+				require.Equal(t, tt.errors, errorMessagesOf(res.Errors))
+			}
+		})
+	}
+}
