@@ -179,11 +179,13 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 	// resolves before the initializer is walked. A parameter typed by the annotation's own type
 	// parameters keeps a variable. The check below holds those parameters rigid only while it
 	// runs, and a body walked against them would carry them into what it captures.
-	var ann *declAnnotation
+	var annT soltype.Type
+	annOK, annResolved := false, false
 	if fe, isFunc := d.Init.(*ast.FuncExpr); isFunc && d.TypeAnn != nil {
-		ann = c.resolveVarDeclAnn(scope, lvl, d, symName)
-		if ann.ok {
-			c.setClosureContext(fe, ann.t)
+		annT, annOK = c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+		annResolved = true
+		if annOK {
+			c.setClosureContext(fe, annT)
 		}
 	}
 	initT := c.inferExpr(scope, lvl, d.Init)
@@ -241,19 +243,18 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 		// adopts the annotated type.
 		//
 		// Skip both the check and the adoption when the annotation is unsupported
-		// (ok=false): resolveTypeAnn already reported it and returned a `never`
+		// (annOK is false): resolveTypeAnn already reported it and returned a `never`
 		// placeholder, so constraining `initT <: never` would cascade a spurious
 		// error and adopting `never` would poison the binding. Keep the inferred
 		// initializer type instead (error recovery).
-		if ann == nil {
-			ann = c.resolveVarDeclAnn(scope, lvl, d, symName)
+		if !annResolved {
+			annT, annOK = c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
 		}
-		annT, ok := ann.t, ann.ok
 		// The binding keeps its initializer, which names the slot a FuncKeptForStaticError
 		// reports.
 		c.noteKeeper(d.Init, d)
-		missing := ok && c.checkWrittenBorrow(d.Init, annT)
-		if ok {
+		missing := annOK && c.checkWrittenBorrow(d.Init, annT)
+		if annOK {
 			// A readonly field in the value the binding moves in cannot fill a writable field
 			// of `T`, as T5 states. That holds for a `val` binding too, since the value can
 			// move on into a `val mut` binding that writes the field. A borrowed initializer
@@ -268,20 +269,6 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 		}
 	}
 	return initT, true
-}
-
-// declAnnotation is a `val`/`var` annotation resolved by resolveDeclaredTypeAnn. ok is false
-// when the annotation is unsupported.
-type declAnnotation struct {
-	t  soltype.Type
-	ok bool
-}
-
-// resolveVarDeclAnn resolves d's annotation. symName is the name a `unique symbol` the
-// annotation mints is called by.
-func (c *checker) resolveVarDeclAnn(scope *Scope, lvl int, d *ast.VarDecl, symName string) *declAnnotation {
-	t, ok := c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
-	return &declAnnotation{t: t, ok: ok}
 }
 
 // constrainInitAgainstAnnotation constrains a `val`/`var` initializer against its
