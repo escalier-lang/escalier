@@ -192,6 +192,14 @@ func TestKeyofIndexedCall(t *testing.T) {
 			wantErrs: []string{`2:29-2:32: cannot constrain "a" <: number`},
 		},
 		{
+			// `keyof {a: number} <: keyof T0` holds for `T0 = {a: "x"}` although
+			// `{a: "x"}` is not a subtype of `{a: number}`. The key set reduces to `"a"`, so
+			// the call asks only that the argument has an `a`.
+			name: "KeyofAnUnrelatedObject",
+			src:  pick + "declare val k: keyof {a: number}\n" + `val r = pick({a: "x"}, k)`,
+			want: map[string]string{"r": `"x"`},
+		},
+		{
 			name:     "KeyNotOnTheArgument",
 			src:      pick + `val r = pick({name: "a", id: 1}, "nope")`,
 			wantErrs: []string{"2:14-2:32: object is missing property: nope"},
