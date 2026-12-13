@@ -4862,12 +4862,12 @@ func (c *checker) boundValueTypeOnPath(t soltype.Type, onPath set.Set[*soltype.T
 	return widenVar(v, soltype.Positive, joined), true
 }
 
-// reduceOverLowerBounds returns the residual type operator t reduced with each inference
-// variable among its operands replaced by boundValueTypeKeepingParams's reading of it. It
-// returns false when t is not a residual operator at its top level, when one of those
-// variables cannot be read, or when the reduction stays residual or reports an error.
+// reduceOverLowerBounds returns the indexed access t reduced with each inference variable
+// among its operands replaced by boundValueTypeKeepingParams's reading of it. It returns
+// false when t is not an indexed access at its top level, when one of those variables
+// cannot be read, or when the reduction stays residual or reports an error.
 func (c *checker) reduceOverLowerBounds(t soltype.Type) (soltype.Type, bool) {
-	if !isResidualOp(t) {
+	if _, ok := t.(*soltype.IndexType); !ok {
 		return nil, false
 	}
 	sub := &lowerBoundSubst{c: c}
