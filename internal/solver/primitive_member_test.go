@@ -208,6 +208,21 @@ func TestPrimitiveMemberRejected(t *testing.T) {
 			want: []string{"3:35-3:41: object is missing property: nope"},
 		},
 		{
+			// `T` gains `Counter` only after the body reads `inc`, and that read holds no
+			// receiver binding to check a `&mut self` method against, so the method stays
+			// missing.
+			name: "CallbackMutSelfMethodSolvedAfterRead",
+			src: `
+				class Counter {
+					count: number,
+					inc(&mut self) -> number { return self.count },
+				}
+				declare fn withCounter<T>(f: fn (c: T) -> number, v: T) -> number
+				val r = withCounter(fn (c) { return c.inc() }, Counter(0))
+			`,
+			want: []string{"7:43-7:46: object is missing property: inc"},
+		},
+		{
 			name: "CallbackConsumingSelfMethod",
 			src: `
 				class Counter {
