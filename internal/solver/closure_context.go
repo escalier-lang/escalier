@@ -173,7 +173,8 @@ func hasInferenceVar(t soltype.Type) bool {
 // arms that accept n arguments count. A parameter gets a type only when every such arm gives
 // it a type holding no variable of the arm and all of those types are equal. Any other
 // parameter gets nil. An arm is read without instantiating it, so a variable in it is one the
-// arm quantifies or captures, and no lower bound it has yet speaks for this call.
+// arm quantifies or captures. The lower bounds such a variable has say nothing about this
+// call's arguments.
 func (c *checker) overloadContextParamTypes(b ValueBinding, n, i, m int) []soltype.Type {
 	var agreed []soltype.Type
 	for _, s := range b.Schemes {
@@ -245,8 +246,8 @@ func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, pres
 			}
 			// Another argument fills a variable in another parameter, and the closure's own
 			// result fills one in the slot's return or throws. Either can add a lower bound
-			// after the body is checked, so the lower bounds such a variable already has, as a
-			// binder bound in place carries from its declaration, are not all it will hold.
+			// after the body is checked, so a parameter type holding such a variable is left
+			// to the check of the closure against the slot.
 			others := []soltype.Type{slot.Ret, slot.Throws}
 			for j, p := range target.fn.Params {
 				if j != i {
@@ -259,11 +260,11 @@ func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, pres
 }
 
 // declaredPlaceType returns the type the place e names was declared with, read without
-// inferring e. A name reads its binding's type when the binding has one monomorphic type. A
-// member read and a constant-string index read the declared field of the object's type, and
-// any other index of an `Array` reads its element type. It returns false for every other
-// expression, for a binding whose type is still being inferred, and for a type it cannot read a
-// field or element off.
+// inferring e. A name reads its binding's type when the binding has one scheme that quantifies
+// nothing. A member read and a constant-string index read the declared field of the object's
+// type, and any other index of an `Array` reads its element type. It returns false for every
+// other expression, for a binding whose type is still being inferred, and for a type it cannot
+// read a field or element off.
 func (c *checker) declaredPlaceType(scope *Scope, e ast.Expr) (soltype.Type, bool) {
 	switch e := e.(type) {
 	case *ast.IdentExpr:

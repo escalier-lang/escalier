@@ -432,7 +432,8 @@ type checker struct {
 	// walked, as an annotated parameter's is.
 	contextTypedParams set.Set[*soltype.FuncParam]
 	// contextBorrows holds the borrow inferFunc binds each context-typed borrow parameter at.
-	// fieldReadBorrow reads a `&mut` field through an immutable one as an immutable borrow.
+	// fieldReadBorrow reads a `&mut` field through an immutable one of these borrows as an
+	// immutable borrow.
 	contextBorrows set.Set[*soltype.RefType]
 	// readThroughVars holds the inner variable of each borrow inferFunc infers for an
 	// unannotated parameter, and the result variable of each field read through one of those
