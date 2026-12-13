@@ -136,6 +136,81 @@ func TestInferIndexRead(t *testing.T) {
 			src:  "val o = {[1]: \"one\"}\nval r = o[1]",
 			want: map[string]string{"r": `"one"`},
 		},
+		{
+			name: "TypeParamByAKeyofKey",
+			src:  "fn pick<T, K: keyof T>(item: T, key: K) { return item[key] }",
+			want: map[string]string{"pick": "fn <T, K: keyof T>(item: T, key: K) -> T[K]"},
+		},
+		{
+			name: "BoundedTypeParamByAKeyofKey",
+			src:  "fn pick<T: {a: number}, K: keyof T>(item: T, key: K) { return item[key] }",
+			want: map[string]string{"pick": "fn <T: {a: number}, K: keyof T>(item: T, key: K) -> T[K]"},
+		},
+		{
+			// `string` is not within `keyof T`, so the read names no key T is known to have.
+			name:     "TypeParamByAStringKey",
+			src:      "fn f<T>(item: T, key: string) { return item[key] }",
+			wantErrs: []string{"1:40-1:49: Unsupported: IndexExpr"},
+		},
+		{
+			name:     "TypeParamByAnUnboundedTypeParamKey",
+			src:      "fn f<T, K>(item: T, key: K) { return item[key] }",
+			wantErrs: []string{"1:38-1:47: Unsupported: IndexExpr"},
+		},
+	})
+}
+
+// TestKeyofIndexedCall covers calls of a callee whose return type indexes one type
+// parameter by another bounded by its `keyof`. The call checks the key against the
+// argument's keys and reduces the return type over the argument types.
+func TestKeyofIndexedCall(t *testing.T) {
+	const pick = "declare fn pick<T, K: keyof T>(item: T, key: K) -> T[K]\n"
+	runIndexCases(t, []indexCase{
+		{
+			name: "LiteralKey",
+			src:  pick + `val r = pick({name: "a", id: 1}, "name")`,
+			want: map[string]string{"r": `"a"`},
+		},
+		{
+			name: "KeyBeforeItem",
+			src:  "declare fn pick<T, K: keyof T>(key: K, item: T) -> T[K]\n" + `val r = pick("name", {name: "a", id: 1})`,
+			want: map[string]string{"r": `"a"`},
+		},
+		{
+			name: "UnionKey",
+			src:  pick + "declare val k: \"name\" | \"id\"\n" + `val r = pick({name: "a", id: 1}, k)`,
+			want: map[string]string{"r": `"a" | 1`},
+		},
+		{
+			name: "AnnotatedArgument",
+			src:  "fn g(o: {a: number}) { return pick(o, \"a\") }\n" + pick,
+			want: map[string]string{"g": "fn (o: {a: number}) -> number"},
+		},
+		{
+			name:     "ResultChecksAgainstAnAnnotation",
+			src:      pick + `val r: number = pick({name: "a", id: 1}, "name")`,
+			wantErrs: []string{`2:29-2:32: cannot constrain "a" <: number`},
+		},
+		{
+			// `keyof {a: number} <: keyof T0` holds for `T0 = {a: "x"}` although
+			// `{a: "x"}` is not a subtype of `{a: number}`. The key set reduces to `"a"`, so
+			// the call asks only that the argument has an `a`.
+			name: "KeyofAnUnrelatedObject",
+			src:  pick + "declare val k: keyof {a: number}\n" + `val r = pick({a: "x"}, k)`,
+			want: map[string]string{"r": `"x"`},
+		},
+		{
+			name:     "KeyNotOnTheArgument",
+			src:      pick + `val r = pick({name: "a", id: 1}, "nope")`,
+			wantErrs: []string{"2:14-2:32: object is missing property: nope"},
+		},
+		{
+			// The caller's own `J: keyof U` key reaches the callee's `keyof T`, so the call
+			// stays the access `U[J]`.
+			name: "TypeParamArguments",
+			src:  "fn g<U, J: keyof U>(u: U, j: J) { return pick(u, j) }\n" + pick,
+			want: map[string]string{"g": "fn <U, J: keyof U>(u: U, j: J) -> U[J]"},
+		},
 	})
 }
 

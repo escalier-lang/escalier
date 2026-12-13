@@ -964,6 +964,26 @@ func (c *Context) keyofUpperBound(keyof *soltype.KeyofType, seen *seenPairs) (so
 	return reduced, true
 }
 
+// keysObject returns an inexact object with an `unknown` property at each key t names, and
+// false when t is not one key or a union of keys. A key is a string literal, a number literal,
+// or a unique symbol, named the way a mapped type names the field it emits. `"a" | 0` gives
+// `{a: unknown, 0: unknown, ...}`.
+func (c *Context) keysObject(t soltype.Type) (*soltype.ObjectType, bool) {
+	keys := []soltype.Type{t}
+	if u, ok := t.(*soltype.UnionType); ok {
+		keys = u.Types
+	}
+	elems := make([]soltype.ObjTypeElem, 0, len(keys))
+	for _, k := range keys {
+		name, ok := c.mappedKeyName(k)
+		if !ok {
+			return nil, false
+		}
+		elems = append(elems, &soltype.PropertyElem{Name: name, Type: &soltype.UnknownType{}})
+	}
+	return &soltype.ObjectType{Elems: elems, Inexact: true}, true
+}
+
 // maxUnwrapDepth caps how many type operators constrain may evaluate along one constraint path.
 // Almost every unwrap chain is a handful of steps and settles on its own. Three rules already close
 // the recursive ones: the reflexive shortcut settles a comparison between the same alias
@@ -1253,6 +1273,27 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				}
 			}
 			return c.constrainUnwrapped(sub, evaluated, seen, mutCtx)
+		}
+	}
+
+	// A super `keyof v` for an inference variable v stays residual through the step above,
+	// since v has no keys of its own yet. Two kinds of sub become an upper bound on v instead:
+	//   - A key set holds exactly when v has a member at each key. A call of
+	//     `fn pick<T, K: keyof T>(item: T, key: K)` as `pick({name: "a"}, "name")` checks
+	//     `"name" <: keyof T0` for its fresh T0, which becomes `T0 <: {name: unknown, ...}`.
+	//   - `keyof X` holds when `v <: X`, since a subtype has every key its supertype has.
+	//     `pick(u, j)` with `j: J` for `J: keyof U` checks `keyof U <: keyof T0`, which becomes
+	//     `T0 <: U`.
+	if keyof, ok := super.(*soltype.KeyofType); ok {
+		if v, ok := keyof.Operand.(*soltype.TypeVarType); ok && v.Rigid == nil {
+			// The bound asks only which keys v has, so it is checked covariantly even under a
+			// mutable wrapper.
+			if subKeyof, ok := sub.(*soltype.KeyofType); ok {
+				return c.constrain(v, subKeyof.Operand, seen, false)
+			}
+			if obj, ok := c.keysObject(sub); ok {
+				return c.constrain(v, obj, seen, false)
+			}
 		}
 	}
 

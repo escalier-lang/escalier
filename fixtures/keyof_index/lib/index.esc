@@ -1,0 +1,3 @@
+export fn pick<T, K: keyof T>(item: T, key: K) -> T[K] { return item[key] }
+
+export val name = pick({name: "a", id: 1}, "name")
