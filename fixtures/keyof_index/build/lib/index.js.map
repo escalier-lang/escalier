@@ -1,0 +1,1 @@
+{"version":3,"file":"./index.js","sources":["../../lib/index.esc"],"sourcesContent":["export fn pick\u003cT, K: keyof T\u003e(item: T, key: K) -\u003e T[K] { return item[key] }\n\nexport val name = pick({name: \"a\", id: 1}, \"name\")\n"],"names":[],"mappings":"AAAA,qBAA8B,OAAS;QAAT,AAAA;QAAS,AAAA;EAAkB,OAAO,AAAA,KAAK;;aAE1D,AAAA,OAAO,AAAA,KAAK,CAAC,MAAM,KAAK,IAAI,IAAI"}

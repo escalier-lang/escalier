@@ -2498,6 +2498,17 @@ func (c *checker) applyCallShape(lvl int, e *ast.CallExpr, callee soltype.Type, 
 	if !secondInstance {
 		c.constrain(e, fn.Ret, res)
 	}
+	// An instantiated generic return such as `T0[K0]` is residual over the call's fresh
+	// variables, which the arguments have bound by now. `pick({name: "a"}, "name")` for
+	// `fn pick<T, K: keyof T>(item: T, key: K) -> T[K]` returns `{name: "a"}["name"]`,
+	// which reduces to `"a"`.
+	// fn must be the callee's whole signature, since another signature's return also
+	// reaches res.
+	if !secondInstance && c.isWholeSignature(callee, fn) {
+		if reduced, ok := c.reduceOverLowerBounds(fn.Ret); ok {
+			return reduced, fn
+		}
+	}
 	return res, fn
 }
 
@@ -4704,6 +4715,10 @@ func (c *checker) readsByPosition(recv soltype.Type) bool {
 // a binding is a variable bounded below by the binding's type. An operand it cannot
 // read, such as a parameter whose type is inferred from its uses, leaves the read
 // unsupported.
+//
+// The evaluator cannot reduce an access over type parameters alone, such as `item[key]`
+// for `item: T` and `key: K` with `K: keyof T`. Such a read is typed as `T[K]` when the
+// key is within `keyof T`, and is unsupported otherwise.
 func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos bool) pathResult {
 	// A variadic tuple fixes the type at a position only within its prefix. Any other
 	// index reads one of the values the tuple may hold, so it reads off `Array` of them.
@@ -4733,8 +4748,11 @@ func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos b
 		return pathResult{err: true}
 	}
 	if !ok {
-		c.reportUnsupported(e)
-		return pathResult{err: true}
+		if !c.typeParamAccess(access) {
+			c.reportUnsupported(e)
+			return pathResult{err: true}
+		}
+		reduced = access
 	}
 	if !objPos {
 		c.emitMemberRead(e)
@@ -4743,16 +4761,35 @@ func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos b
 	return pathResult{value: reduced}
 }
 
+// typeParamAccess reports whether access is over type parameters alone and its key is
+// within the keys of its target. access must hold at least one variable, every variable
+// in it must be a rigid type parameter, and `Index <: keyof Target` must hold. `T[K]` for
+// `K: keyof T` passes, and `T[string]` fails.
+func (c *checker) typeParamAccess(access *soltype.IndexType) bool {
+	vars := typeVarsIn(access)
+	if len(vars) == 0 {
+		return false
+	}
+	for _, v := range vars {
+		if v.Rigid == nil {
+			return false
+		}
+	}
+	return len(c.ctx.trialUnderProbe(access.Index, &soltype.KeyofType{Operand: access.Target})) == 0
+}
+
 // indexAccess builds the indexed access `Recv[Kt]` an index expression reads or
 // writes, with the receiver's borrow peeled and both operands read through their lower
 // bounds. The key's type is the one `Info` recorded for `e.Index`, so the key must already
 // be inferred. `ok` is false when boundValueType cannot read either operand.
 func (c *checker) indexAccess(e *ast.IndexExpr, recv soltype.Type) (*soltype.IndexType, bool) {
-	target, ok := c.boundValueType(recv)
+	// An operand typed by a type parameter, as `item[key]` is for `item: T` and `key: K`,
+	// has no lower bound. It is kept as the parameter, so the access is `T[K]`.
+	target, ok := c.boundValueTypeKeepingParams(recv)
 	if !ok {
 		return nil, false
 	}
-	key, ok := c.boundValueType(c.info.TypeOf(e.Index))
+	key, ok := c.boundValueTypeKeepingParams(c.info.TypeOf(e.Index))
 	if !ok {
 		return nil, false
 	}
@@ -4773,15 +4810,25 @@ func (c *checker) indexAccess(e *ast.IndexExpr, recv soltype.Type) (*soltype.Ind
 //     `f("b")`.
 //   - The bounds cycle back to a variable already being resolved.
 func (c *checker) boundValueType(t soltype.Type) (soltype.Type, bool) {
-	return c.boundValueTypeOnPath(t, set.NewSet[*soltype.TypeVarType]())
+	return c.boundValueTypeOnPath(t, set.NewSet[*soltype.TypeVarType](), false)
+}
+
+// boundValueTypeKeepingParams is boundValueType except that a rigid type parameter on the
+// way resolves to itself, so a read of `item: T` resolves to `T`.
+func (c *checker) boundValueTypeKeepingParams(t soltype.Type) (soltype.Type, bool) {
+	return c.boundValueTypeOnPath(t, set.NewSet[*soltype.TypeVarType](), true)
 }
 
 // boundValueTypeOnPath is boundValueType with the variables being resolved on the
-// current path, so a cycle among lower bounds ends rather than recursing forever.
-func (c *checker) boundValueTypeOnPath(t soltype.Type, onPath set.Set[*soltype.TypeVarType]) (soltype.Type, bool) {
+// current path, so a cycle among lower bounds ends rather than recursing forever. With
+// keepParams set, a rigid type parameter resolves to itself.
+func (c *checker) boundValueTypeOnPath(t soltype.Type, onPath set.Set[*soltype.TypeVarType], keepParams bool) (soltype.Type, bool) {
 	v, ok := t.(*soltype.TypeVarType)
 	if !ok {
 		return t, true
+	}
+	if keepParams && v.Rigid != nil {
+		return v, true
 	}
 	if onPath.Contains(v) || (c.openVars != nil && c.openVars.Contains(v)) {
 		return nil, false
@@ -4793,7 +4840,7 @@ func (c *checker) boundValueTypeOnPath(t soltype.Type, onPath set.Set[*soltype.T
 		if lb == soltype.Type(v) {
 			continue
 		}
-		m, ok := c.boundValueTypeOnPath(lb, onPath)
+		m, ok := c.boundValueTypeOnPath(lb, onPath, keepParams)
 		if !ok {
 			return nil, false
 		}
@@ -4814,6 +4861,49 @@ func (c *checker) boundValueTypeOnPath(t soltype.Type, onPath set.Set[*soltype.T
 	// as `string` here rather than `"a"`.
 	return widenVar(v, soltype.Positive, joined), true
 }
+
+// reduceOverLowerBounds returns the residual type operator t reduced with each inference
+// variable among its operands replaced by boundValueTypeKeepingParams's reading of it. It
+// returns false when t is not a residual operator at its top level, when one of those
+// variables cannot be read, or when the reduction stays residual or reports an error.
+func (c *checker) reduceOverLowerBounds(t soltype.Type) (soltype.Type, bool) {
+	if !isResidualOp(t) {
+		return nil, false
+	}
+	sub := &lowerBoundSubst{c: c}
+	substituted := t.Accept(sub, soltype.Positive)
+	if sub.unread {
+		return nil, false
+	}
+	reduced, errs, ok := c.ctx.reduceResidual(substituted, newSeenPairs())
+	if !ok || len(errs) > 0 {
+		return nil, false
+	}
+	return reduced, true
+}
+
+// lowerBoundSubst replaces each inference variable it reaches with
+// boundValueTypeKeepingParams's reading of it. unread records whether one of them could
+// not be read, in which case that variable is left in place.
+type lowerBoundSubst struct {
+	c      *checker
+	unread bool
+}
+
+func (s *lowerBoundSubst) EnterType(t soltype.Type, _ soltype.Polarity) soltype.EnterResult {
+	v, ok := t.(*soltype.TypeVarType)
+	if !ok {
+		return soltype.EnterResult{}
+	}
+	bound, ok := s.c.boundValueTypeKeepingParams(v)
+	if !ok {
+		s.unread = true
+		return soltype.EnterResult{SkipChildren: true}
+	}
+	return soltype.EnterResult{Type: bound, SkipChildren: true}
+}
+
+func (s *lowerBoundSubst) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
 
 // markOpenVar adds t to openVars when t is a type variable, and does nothing otherwise.
 func (c *checker) markOpenVar(t soltype.Type) {
