@@ -8,8 +8,8 @@ import (
 )
 
 // TestObjectKeysFollowsExactness covers the type `Object.keys` infers for an exact and an inexact
-// argument. Display keeps a `keyof` residual symbolic, so each result prints as `keyof` over the
-// argument's type.
+// argument. Display keeps a `keyof` residual symbolic, so `got` prints as
+// `Array<keyof {x: number, y: number}>` until reducedOperators reduces it.
 func TestObjectKeysFollowsExactness(t *testing.T) {
 	t.Parallel()
 
@@ -23,14 +23,14 @@ func TestObjectKeysFollowsExactness(t *testing.T) {
 			src: `import "std:object"
 				declare val p: {x: number, y: number}
 				val got = object.Object.keys(p)`,
-			want: `Array<keyof {x: number, y: number}>`,
+			want: `Array<"x" | "y">`,
 		},
 		{
 			name: "InexactObject",
 			src: `import "std:object"
 				declare val p: {x: number, y: number, ...}
 				val got = object.Object.keys(p)`,
-			want: `Array<keyof {x: number, y: number, ...}>`,
+			want: "Array<string>",
 		},
 		{
 			name: "ImmutableBinding",
@@ -38,7 +38,7 @@ func TestObjectKeysFollowsExactness(t *testing.T) {
 				type Point = {x: number, y: number}
 				val p: Point = {x: 1, y: 2}
 				val got = object.Object.keys(p)`,
-			want: `Array<keyof {x: number, y: number}>`,
+			want: `Array<"x" | "y">`,
 		},
 	}
 	for _, tt := range tests {
@@ -46,7 +46,14 @@ func TestObjectKeysFollowsExactness(t *testing.T) {
 			t.Parallel()
 			res := InferModuleAgainstStdlib(parseModule(t, tt.src), committedTree, Options{})
 			require.Empty(t, errorMessagesOf(res.Errors))
-			require.Equal(t, tt.want, soltype.Print(inferredValueType(t, res.Scope, "got")))
+			got := reducedOperators(res.Info, inferredValueType(t, res.Scope, "got"))
+			require.Equal(t, tt.want, soltype.Print(got))
 		})
 	}
+}
+
+// reducedOperators returns t with every type operator reduced against the registries of the run
+// that recorded info. `Array<keyof {x: number}>` reduces to `Array<"x">`.
+func reducedOperators(info *Info, t soltype.Type) soltype.Type {
+	return t.Accept(&levelReducer{eval: newTypeEvaluator(info.ctx, newSeenPairs())}, soltype.Positive)
 }
