@@ -175,6 +175,19 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 			c.noteBoundClosure(closure)
 		}
 	}
+	// A function initializer takes its parameters' types from the annotation, so the annotation
+	// resolves before the initializer is walked. A parameter typed by the annotation's own type
+	// parameters keeps a variable. The check below holds those parameters rigid only while it
+	// runs, and a body walked against them would carry them into what it captures.
+	var annT soltype.Type
+	annOK, annResolved := false, false
+	if fe, isFunc := d.Init.(*ast.FuncExpr); isFunc && d.TypeAnn != nil {
+		annT, annOK = c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+		annResolved = true
+		if annOK {
+			c.setClosureContext(fe, annT)
+		}
+	}
 	initT := c.inferExpr(scope, lvl, d.Init)
 	// An unannotated name binds whatever its initializer produces, so a field read through a
 	// borrow binds a borrow and needs the borrow written. A destructuring pattern reads
@@ -230,16 +243,18 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 		// adopts the annotated type.
 		//
 		// Skip both the check and the adoption when the annotation is unsupported
-		// (ok=false): resolveTypeAnn already reported it and returned a `never`
+		// (annOK is false): resolveTypeAnn already reported it and returned a `never`
 		// placeholder, so constraining `initT <: never` would cascade a spurious
 		// error and adopting `never` would poison the binding. Keep the inferred
 		// initializer type instead (error recovery).
-		annT, ok := c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+		if !annResolved {
+			annT, annOK = c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+		}
 		// The binding keeps its initializer, which names the slot a FuncKeptForStaticError
 		// reports.
 		c.noteKeeper(d.Init, d)
-		missing := ok && c.checkWrittenBorrow(d.Init, annT)
-		if ok {
+		missing := annOK && c.checkWrittenBorrow(d.Init, annT)
+		if annOK {
 			// A readonly field in the value the binding moves in cannot fill a writable field
 			// of `T`, as T5 states. That holds for a `val` binding too, since the value can
 			// move on into a `val mut` binding that writes the field. A borrowed initializer

@@ -86,6 +86,20 @@ func TestPrimitiveMemberReadsWrapper(t *testing.T) {
 			want: map[string]string{"r": "string"},
 		},
 		{
+			// `c` takes the type `&mut Counter` from the callback slot before the body is
+			// checked, so the body may call a `&mut self` method through it.
+			name: "CallbackMutSelfMethod",
+			src: `
+				class Counter {
+					count: number,
+					inc(&mut self) -> number { return self.count },
+				}
+				declare fn withCounter(f: fn (c: &mut Counter) -> number) -> number
+				val r = withCounter(fn (c) { return c.inc() })
+			`,
+			want: map[string]string{"r": "number"},
+		},
+		{
 			name: "CallbackReceiverSolvedToLiteral",
 			src: `
 				declare fn applyFive(f: fn (x: 5) -> string) -> string
@@ -191,19 +205,20 @@ func TestPrimitiveMemberRejected(t *testing.T) {
 				declare fn apply(f: fn (x: number) -> string) -> string
 				val r = apply(fn (n) { return n.nope() })
 			`,
-			want: []string{"3:37-3:41: object is missing property: nope"},
+			want: []string{"3:35-3:41: object is missing property: nope"},
 		},
 		{
-			// The read has no receiver binding to check a `&mut self` method against, so
-			// the method stays missing.
-			name: "CallbackMutSelfMethod",
+			// `T` gains `Counter` only after the body reads `inc`, and that read holds no
+			// receiver binding to check a `&mut self` method against, so the method stays
+			// missing.
+			name: "CallbackMutSelfMethodSolvedAfterRead",
 			src: `
 				class Counter {
 					count: number,
 					inc(&mut self) -> number { return self.count },
 				}
-				declare fn withCounter(f: fn (c: &mut Counter) -> number) -> number
-				val r = withCounter(fn (c) { return c.inc() })
+				declare fn withCounter<T>(f: fn (c: T) -> number, v: T) -> number
+				val r = withCounter(fn (c) { return c.inc() }, Counter(0))
 			`,
 			want: []string{"7:43-7:46: object is missing property: inc"},
 		},
@@ -217,7 +232,7 @@ func TestPrimitiveMemberRejected(t *testing.T) {
 				declare fn withCounter(f: fn (c: &Counter) -> number) -> number
 				val r = withCounter(fn (c) { return c.take() })
 			`,
-			want: []string{"7:43-7:47: object is missing property: take"},
+			want: []string{"7:41-7:47: 'take' takes its receiver by value, so it moves the instance and cannot be reached through a borrow."},
 		},
 		{
 			// `undefined` has no members to read, so the union read falls back to the
@@ -266,13 +281,15 @@ func TestPrimitiveMemberMissingRelatedSpan(t *testing.T) {
 	}{
 		{
 			// The `number` comes from the parameter type `apply` declares for its callback.
+			// `T` has no lower bound when the callback's body is checked, so `n` stays a variable
+			// until the later argument `1.5` reaches it.
 			name: "CallbackReceiverSolvedAfterRead",
 			src: `
-				declare fn apply(f: fn (x: number) -> string) -> string
-				val r = apply(fn (n) { return n.nope() })
+				declare fn apply<T>(f: fn (x: T) -> string, x: T) -> string
+				val r = apply(fn (n) { return n.nope() }, 1.5)
 			`,
 			want:    "3:37-3:41: object is missing property: nope",
-			related: []string{"number"},
+			related: []string{"1.5"},
 		},
 		{
 			name:    "MixedPrimitiveUnion",

@@ -333,13 +333,20 @@ func (c *checker) settleAllFlows() {
 	}
 }
 
+// paramTypeKnown reports whether the declared parameter p, built into fp, has its type before
+// the body is walked. An annotated parameter does, and so does one bound at the type the
+// closure's context gives it.
+func (c *checker) paramTypeKnown(p *ast.Param, fp *soltype.FuncParam) bool {
+	return p.TypeAnn != nil || c.contextTypedParams.Contains(fp)
+}
+
 // registerUnsettledParams records each unannotated parameter of the body about to be
 // walked, and each leaf such a parameter's pattern binds, so a flow out of one waits until
 // the body settles the parameter's ownership. sigParams are the
 // declared parameters and params the FuncParams built from them, one for one.
 func (c *checker) registerUnsettledParams(sigParams []*ast.Param, params []*soltype.FuncParam) {
 	for i, p := range sigParams {
-		if p.TypeAnn != nil || i >= len(params) {
+		if i >= len(params) || c.paramTypeKnown(p, params[i]) {
 			continue
 		}
 
@@ -388,7 +395,7 @@ func (c *checker) markMovedParams(sigParams []*ast.Param, params []*soltype.Func
 	}
 	moved := c.movedParams()
 	for i, p := range sigParams {
-		if p.TypeAnn != nil || i >= len(params) {
+		if i >= len(params) || c.paramTypeKnown(p, params[i]) {
 			continue
 		}
 		// A parameter that infers as a borrow lends its argument, so a leaf the body returns

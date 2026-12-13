@@ -400,7 +400,7 @@ func (c *checker) markOpenEscapeParams(sigParams []*ast.Param, params []*soltype
 	}
 	for i, p := range sigParams {
 		ip, ok := p.Pattern.(*ast.IdentPat)
-		if !ok || p.TypeAnn != nil || ip.Default != nil || i >= len(params) {
+		if !ok || ip.Default != nil || i >= len(params) || c.paramTypeKnown(p, params[i]) {
 			continue
 		}
 		fp := params[i]

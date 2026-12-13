@@ -587,6 +587,9 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// is not taken for a call argument.
 	isArg := c.argFunc != nil && ast.Node(c.argFunc) == node
 	c.argFunc = nil
+	// Take the context parameter types recorded for this function, so a lambda nested in the
+	// body does not read them.
+	contextTypes := c.takeContextParamTypes(node)
 	// Report any named lifetime the signature uses without binding it in its own `<…>`
 	// list, and the symmetric unused binder. Run before resolving the params so the scan
 	// reads the written names, not what namedLifetime has since interned.
@@ -660,7 +663,30 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// it, so `...xs` binds `xs` at the slot's own type and the flag rides onto the
 		// FuncParam below.
 		pat, rest, optional := c.restParamSlot(p, i == len(sig.Params)-1)
-		pt, written := c.writtenParamType(declScope, p, lvl)
+		// An unannotated parameter the closure's context types is bound at that type, so the
+		// body is checked against what the parameter receives. `contextual` marks such a
+		// parameter. Its type belongs to the context, so it gets no provenance of its own.
+		//
+		// A borrow is bound at a copy with a lifetime of its own, as an unannotated borrow
+		// parameter would mint. The check of the closure against its context relates that
+		// lifetime to the context's, and returnElision counts it as an input. The copy carries
+		// no provenance, so an error about what the body does with the borrow blames the body's
+		// use of the parameter. In
+		// `val f: fn (b: &Box) -> number = fn (b) { val owned: Box = b ... }` the error is
+		// reported at the `b` the body moves.
+		var pt soltype.Type
+		written, contextual := false, false
+		if p.TypeAnn == nil && !rest && i < len(contextTypes) && contextTypes[i] != nil {
+			pt, contextual = contextTypes[i], true
+			if ref, isRef := pt.(*soltype.RefType); isRef {
+				cp := *ref
+				cp.Lt = c.ctx.freshLifetime(lvl)
+				pt = &cp
+				c.addContextBorrow(&cp)
+			}
+		} else {
+			pt, written = c.writtenParamType(declScope, p, lvl)
+		}
 		// A caller fills the parameter, so the lower bounds the body sees are not all it
 		// can hold.
 		c.markOpenVar(pt)
@@ -700,7 +726,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			// lets CannotAssignToImmutableError point "declared immutable here" at the
 			// parameter (see bindingDecl). pat is an ast.Node (*ast.Param is not).
 			sources := []provenance.Provenance{&ast.NodeProvenance{Node: pat}}
-			if p.TypeAnn == nil {
+			if p.TypeAnn == nil && !contextual {
 				// An un-annotated param's type is the fresh var minted here, so a
 				// param-type mismatch blames the param. An annotated param's blame
 				// instead rides on its annotation, recorded by resolveTypeAnn.
@@ -713,7 +739,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 				// their primitives, as a `mut` binding's initializer does. An annotated one checks the default against
 				// the annotation as written.
 				ip, isIdent := pat.(*ast.IdentPat)
-				widens := isIdent && ip.Mutable && p.TypeAnn == nil
+				widens := isIdent && ip.Mutable && p.TypeAnn == nil && !contextual
 				defaults = append(defaults, paramDefaultSite{def: def, param: pt, scope: snapshotScope(declScope, fnScope), widens: widens})
 			}
 			// A `mut p: T` parameter may mutate the `T` it owns. The caller moves its
@@ -726,7 +752,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			// change a value the caller can still read. Its binding stays immutable, and a
 			// write through it reports that the `mut` has no effect.
 			ip, isIdent := pat.(*ast.IdentPat)
-			mutable := isIdent && ip.Mutable && !(written && c.notMovedInto(pt))
+			mutable := isIdent && ip.Mutable && !((written || contextual) && c.notMovedInto(pt))
 			if isIdent && ip.Mutable && !mutable {
 				c.info.inertMut.Add(ip)
 			}
@@ -758,7 +784,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			// paramTypes, keyed by leaf name, so the liveness pre-pass seeds the leaf's
 			// alias mutability. An un-annotated destructuring param mints a fresh var pt
 			// whose mismatch blame should point at the pattern.
-			if p.TypeAnn == nil {
+			if p.TypeAnn == nil && !contextual {
 				c.recordProv(pt, pat, ParamBinding)
 			}
 			mirror := c.bindPattern(fnScope, lvl, pat, pt, paramTypes)
@@ -773,6 +799,12 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			fnScope.defineValue(name, ValueBinding{Schemes: []TypeScheme{monoScheme(pt)}})
 			paramTypes[name] = pt
 			params[i] = &soltype.FuncParam{Pattern: &soltype.IdentPat{Name: name}, Type: pt, Optional: optional, Rest: rest}
+		}
+		if contextual {
+			if c.contextTypedParams == nil {
+				c.contextTypedParams = set.NewSet[*soltype.FuncParam]()
+			}
+			c.contextTypedParams.Add(params[i])
 		}
 	}
 
@@ -2110,6 +2142,9 @@ func (c *checker) resolveCallPath(scope *Scope, lvl int, e *ast.CallExpr, preset
 	if hasEventRef {
 		c.emitReceiverFlow(lvl, e, eventRef)
 	}
+	// The callee is resolved and instantiated, so a closure argument's parameters can take
+	// their types from the parameter the closure fills before its body is walked.
+	c.setArgClosureContexts(e, target, preset)
 	args := c.inferCallArgs(scope, lvl, e, preset)
 	var ret soltype.Type
 	var fn *soltype.FuncType
@@ -2847,6 +2882,16 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 				for _, closure := range closuresIn(e.Right) {
 					c.noteBoundClosure(closure)
 				}
+			}
+		}
+	}
+	// A closure stored into a field or element takes its parameters' types from the type the
+	// field or element was declared with.
+	if _, isFunc := e.Right.(*ast.FuncExpr); isFunc {
+		switch e.Left.(type) {
+		case *ast.MemberExpr, *ast.IndexExpr:
+			if targetT, ok := c.declaredPlaceType(scope, e.Left); ok {
+				c.setClosureContext(e.Right, targetT)
 			}
 		}
 	}
@@ -4463,6 +4508,15 @@ func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Ty
 			c.ctx.markRigidReadVar(fieldVar)
 			return soltype.NewRef(false, recvLt, fieldVar)
 		}
+		// A `&mut` field read through an immutable borrow of a context-typed parameter lends an
+		// immutable borrow at the receiver's lifetime. That is the reading the parameter has
+		// when it is a variable bounded by the context, so a closure body cannot write through
+		// `x.m` off `x: &C` for `m: &'a mut Box` whichever way `x` got its type.
+		if ref, isRef := recv.(*soltype.RefType); isRef && !recvMut && c.contextBorrows.Contains(ref) {
+			if field, isRef := prop.Type.(*soltype.RefType); isRef && field.Mut {
+				return &soltype.RefType{Mut: false, Lt: recvLt, Inner: field.Inner}
+			}
+		}
 		if borrow, ok := c.fieldBorrow(prop.Type, fieldVar, recvMut, recvLt, lvl); ok {
 			// The borrow wraps fieldVar rather than the declared field type. A read off
 			// the borrow, as `.y` in `p.x.y`, still reads the declared field type.
@@ -4480,6 +4534,14 @@ func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Ty
 		return newUnion(nil, []soltype.Type{borrow, &soltype.UndefinedType{}})
 	}
 	return fieldVar
+}
+
+// addContextBorrow adds ref to contextBorrows.
+func (c *checker) addContextBorrow(ref *soltype.RefType) {
+	if c.contextBorrows == nil {
+		c.contextBorrows = set.NewSet[*soltype.RefType]()
+	}
+	c.contextBorrows.Add(ref)
 }
 
 // addUnannotatedParamVar adds v to unannotatedParamVars.
@@ -4563,6 +4625,26 @@ func (c *checker) fieldBorrow(fieldType soltype.Type, readVar soltype.RefInner, 
 			return fieldType, true
 		}
 		return nil, false
+	case *soltype.UnionType:
+		// A borrowed receiver lends each member of a union field the way it lends a field of
+		// that member's type. `x.inner` off `x: &'a C` with `inner: Box | null` reads as
+		// `&'a Box | null`. An owned receiver yields the field's value whole.
+		if recvLt == nil {
+			return nil, false
+		}
+		members := make([]soltype.Type, len(fieldType.Types))
+		lent := false
+		for i, m := range fieldType.Types {
+			if borrow, ok := c.fieldBorrow(m, nil, recvMut, recvLt, lvl); ok {
+				members[i], lent = borrow, true
+				continue
+			}
+			members[i] = m
+		}
+		if !lent {
+			return nil, false
+		}
+		return newUnion(nil, members), true
 	case *soltype.ObjectType, *soltype.TupleType, *soltype.ClassType, *soltype.AliasType:
 		// A bare object/tuple field a borrowed receiver lends is read as a
 		// receiver-bounded borrow whose mutability follows the receiver (PR 14): a

@@ -3765,7 +3765,50 @@ func TestInferBorrowedReceiverInACallback(t *testing.T) {
 					})
 				}
 			`,
+			want: []string{"cannot constrain immutable Box <: mutable object"},
+		},
+		{
+			// `T` has no lower bound when the callback is reached, so `x` stays a variable
+			// that the later argument bounds by `C`. The field still reads as an immutable
+			// borrow of `Box`.
+			name: "a callback cannot write through a mutable borrow it reads through a borrowed variable",
+			src: `
+				class Box { v: number }
+				class C<'a> { readonly m: &'a mut Box }
+				declare fn each<T>(cb: fn (x: &T) -> undefined, v: &T) -> undefined
+				fn f(c: &C<'static>) -> undefined {
+					each(fn (x) {
+						val p = x.m
+						p.v = 5
+						return undefined
+					}, c)
+				}
+			`,
 			want: []string{"cannot constrain immutable Box <: mutable Box"},
+		},
+		{
+			name: "a callback cannot keep a nullable field it reads through a borrowed variable",
+			src: `
+				class Box { v: number }
+				class C { readonly inner: Box | null }
+				declare fn each<T>(cb: fn (x: &T) -> undefined, v: &T) -> undefined
+				fn f(c: &C, keep: &mut Array<Box | null>) -> undefined {
+					each(fn (x) {
+						keep.push(x.inner)
+						return undefined
+					}, c)
+				}
+			`,
+			want: []string{"cannot use borrowed &Box as owned Box | null"},
+		},
+		{
+			name: "a callback reads a field through a borrowed variable whose lower bound is a union",
+			src: `
+				class A { readonly n: number }
+				class B { readonly n: number }
+				declare fn each<T>(cb: fn (x: &T) -> unknown, v: &T) -> unknown
+				fn f(v: &(A | B)) -> undefined { each(fn (x) { return x.n }, v) }
+			`,
 		},
 		{
 			name: "a direct parameter cannot borrow Self",
@@ -3786,7 +3829,7 @@ func TestInferBorrowedReceiverInACallback(t *testing.T) {
 			src: named + `
 				fn f(xs: &Named<number>) -> undefined { xs.each(fn (v, arr) { return arr.push(1) }) }
 			`,
-			want: []string{"object is missing property: push"},
+			want: []string{"cannot constrain immutable Named<number> <: mutable Named<number>"},
 		},
 	}
 	for _, tt := range tests {
