@@ -933,6 +933,37 @@ func (c *Context) indexAccessUpperBound(access *soltype.IndexType, seen *seenPai
 	return reduced, true
 }
 
+// residualUpperBound returns a ground type that holds every value of the residual operator t,
+// through keyofUpperBound for a `keyof` and indexAccessUpperBound for an indexed access. t must be
+// a KeyofType or an IndexType. It reports false when the operator has no such bound.
+func (c *Context) residualUpperBound(t soltype.Type, seen *seenPairs) (soltype.Type, bool) {
+	if keyof, ok := t.(*soltype.KeyofType); ok {
+		return c.keyofUpperBound(keyof, seen)
+	}
+	return c.indexAccessUpperBound(t.(*soltype.IndexType), seen)
+}
+
+// keyofUpperBound returns `keyof` reduced over the union of the lower bounds of α, for a residual
+// `keyof α` whose operand α is a non-rigid inference variable.
+//
+// It reports false when the operand is not such a variable, when the variable has no lower
+// bounds, or when the reduction stays residual or records a diagnostic.
+func (c *Context) keyofUpperBound(keyof *soltype.KeyofType, seen *seenPairs) (soltype.Type, bool) {
+	operand, ok := keyof.Operand.(*soltype.TypeVarType)
+	if !ok || operand.Rigid != nil || len(operand.LowerBounds) == 0 {
+		return nil, false
+	}
+	widened := &soltype.KeyofType{
+		Operand: newUnion(c, operand.LowerBounds),
+		Inexact: keyof.Inexact,
+	}
+	reduced, errs, ok := c.reduceResidual(widened, seen)
+	if !ok || len(errs) > 0 {
+		return nil, false
+	}
+	return reduced, true
+}
+
 // maxUnwrapDepth caps how many type operators constrain may evaluate along one constraint path.
 // Almost every unwrap chain is a handful of steps and settles on its own. Three rules already close
 // the recursive ones: the reflexive shortcut settles a comparison between the same alias
@@ -1232,12 +1263,21 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	// `number | string`. This runs ahead of the union-super rule below, which would otherwise
 	// compare that whole union against each member of the super on its own.
 	//
-	// A super that carries a residual of its own skips this step. Such a super may be the access
+	// A `keyof α` over an inference variable stays residual through the same step, since α has no
+	// solution until coalescing. Its lower bounds give a ground key set that holds every key of
+	// `keyof α`, so that key set decides the constraint in its place. In `Object.keys(p)` for
+	// `p: {x: number, y: number}`, the call instantiates `keyof T` with a variable whose lower
+	// bound is `p`'s type, and `keyof α <: "x" | "y"` holds because the key set of that bound is
+	// `"x" | "y"`. The check stays valid as α gains bounds. A later lower bound widens the union,
+	// and `keyof` of a wider union is a smaller key set, so a constraint that held still holds.
+	//
+	// A super that carries a residual of its own skips this step. Such a super may be the operator
 	// itself, as a `T[number]` return type is, and only the inert residual arm in the structural
 	// switch matches that by identity.
-	if access, ok := sub.(*soltype.IndexType); ok {
+	switch sub.(type) {
+	case *soltype.IndexType, *soltype.KeyofType:
 		if _, superIsVar := super.(*soltype.TypeVarType); !superIsVar && !c.containsResidualOp(super) {
-			if bound, ok := c.indexAccessUpperBound(access, seen); ok {
+			if bound, ok := c.residualUpperBound(sub, seen); ok {
 				if c.unwrapDepth >= maxUnwrapDepth {
 					return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 				}
