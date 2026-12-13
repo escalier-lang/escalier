@@ -175,6 +175,21 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 			c.noteBoundClosure(closure)
 		}
 	}
+	// A function initializer takes its parameters' types from the annotation, so the annotation
+	// resolves before the initializer is walked. A generic annotation's own type parameters are
+	// skolems for the body, and the initializer is checked against those same skolems below.
+	var ann *declAnnotation
+	if fe, isFunc := d.Init.(*ast.FuncExpr); isFunc && d.TypeAnn != nil {
+		ann = c.resolveVarDeclAnn(scope, lvl, d, symName)
+		if ann.ok {
+			ctxT := ann.t
+			if funcTypeParamVars(ann.t).Len() > 0 {
+				ann.skolemized = c.skolemizeGenericAnn(ann.t)
+				ctxT = ann.skolemized
+			}
+			c.setClosureContext(fe, ctxT)
+		}
+	}
 	initT := c.inferExpr(scope, lvl, d.Init)
 	// An unannotated name binds whatever its initializer produces, so a field read through a
 	// borrow binds a borrow and needs the borrow written. A destructuring pattern reads
@@ -234,7 +249,10 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 		// placeholder, so constraining `initT <: never` would cascade a spurious
 		// error and adopting `never` would poison the binding. Keep the inferred
 		// initializer type instead (error recovery).
-		annT, ok := c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+		if ann == nil {
+			ann = c.resolveVarDeclAnn(scope, lvl, d, symName)
+		}
+		annT, ok := ann.t, ann.ok
 		// The binding keeps its initializer, which names the slot a FuncKeptForStaticError
 		// reports.
 		c.noteKeeper(d.Init, d)
@@ -248,7 +266,7 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 			if len(heldBorrows(initT)) == 0 {
 				c.reportReadonlyIntoWritable(d.Init, initT, annT)
 			}
-			annT = c.constrainInitAgainstAnnotation(d.Init, initT, annT, missing)
+			annT = c.constrainInitAgainstAnnotation(d.Init, initT, annT, ann.skolemized, missing)
 			c.checkExcessLiteralMembers(d.Init, initT, annT)
 			initT = annT
 		}
@@ -256,26 +274,46 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 	return initT, true
 }
 
+// declAnnotation is a `val`/`var` annotation resolved by resolveDeclaredTypeAnn. ok is false
+// when the annotation is unsupported. skolemized is t with a generic function's own type
+// parameters replaced by skolems, or nil when no skolemized copy was made.
+type declAnnotation struct {
+	t          soltype.Type
+	ok         bool
+	skolemized soltype.Type
+}
+
+// resolveVarDeclAnn resolves d's annotation. symName is the name a `unique symbol` the
+// annotation mints is called by.
+func (c *checker) resolveVarDeclAnn(scope *Scope, lvl int, d *ast.VarDecl, symName string) *declAnnotation {
+	t, ok := c.resolveDeclaredTypeAnn(scope, d.TypeAnn, lvl, symName, varDeclSymbolPosition(d))
+	return &declAnnotation{t: t, ok: ok}
+}
+
 // constrainInitAgainstAnnotation constrains a `val`/`var` initializer against its
 // resolved annotation and returns the type the binding adopts. missing says the initializer
 // was already reported for a borrow it left unwritten, as checkTarget describes.
 //
-// A generic function annotation is checked against a fresh instance, so the adopted
-// annotation keeps its declared `<T>` as its only quantifier. See the inline note.
+// A generic function annotation is checked against a copy whose own type parameters are
+// skolems, so the adopted annotation keeps its declared `<T>` as its only quantifier. See the
+// inline note. skolemized is that copy when the caller already made it, and nil otherwise.
 //
 // A bare owned annotation whose initializer is a borrow is a borrow-into-owned escape. A
 // `val` binding consumes an owned source, so a borrowed `p` flowing into a bare owned
 // destination, as in `val q: {x} = p`, does not alias `p`. The constraint takes the
 // ordinary RefType<:bare arm, which trips BorrowEscapeError. The explicit `&` form
 // `val q: &{x} = &p` is the opt-in for an alias.
-func (c *checker) constrainInitAgainstAnnotation(init ast.Expr, initT, annT soltype.Type, missing bool) soltype.Type {
+func (c *checker) constrainInitAgainstAnnotation(init ast.Expr, initT, annT, skolemized soltype.Type, missing bool) soltype.Type {
 	// Check a generic function annotation in checking mode, holding each declared type
 	// parameter rigid as a skolem, so `fn (x) { return 5 }` is rejected against
 	// `fn <T>(x: T) -> T` with `cannot constrain 5 <: T`. The check runs under a discard-only
 	// probe so the skolem bounds it records leave no trace, and the pristine annT is adopted
 	// as the binding type so it renders `fn <T>(x: T) -> T` rather than leaking its vars.
 	if funcTypeParamVars(annT).Len() > 0 {
-		c.blameConstraintErrors(init, c.ctx.trialUnderProbe(initT, c.skolemizeGenericAnn(annT)))
+		if skolemized == nil {
+			skolemized = c.skolemizeGenericAnn(annT)
+		}
+		c.blameConstraintErrors(init, c.ctx.trialUnderProbe(initT, skolemized))
 		return annT
 	}
 	c.constrain(init, c.implicitMutBorrow(init, initT, annT), checkTarget(annT, missing))

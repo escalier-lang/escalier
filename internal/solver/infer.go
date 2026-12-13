@@ -423,6 +423,14 @@ type checker struct {
 	// consumed by the inferFunc call that walks it. inferFunc reads and clears it on entry, so a
 	// lambda nested inside the argument's body is not taken for an argument itself.
 	argFunc *ast.FuncExpr
+	// closureContexts maps a function expression about to be inferred to the type its context
+	// gives each of its parameters, nil at a position the context gives no type. inferFunc takes
+	// the entry for the expression it walks. See setClosureContext.
+	closureContexts map[*ast.FuncExpr][]soltype.Type
+	// contextTypedParams holds each parameter inferFunc bound at its context parameter type
+	// rather than at a fresh variable. Such a parameter's ownership is known when the body is
+	// walked, as an annotated parameter's is.
+	contextTypedParams set.Set[*soltype.FuncParam]
 	// readThroughVars holds the inner variable of each borrow inferFunc infers for an
 	// unannotated parameter, and the result variable of each field read through one of those
 	// borrows. fieldReadBorrow reads a field off such a borrow as a borrow at the same lifetime.

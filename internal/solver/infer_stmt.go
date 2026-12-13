@@ -74,6 +74,10 @@ func (c *checker) inferStmt(scope *Scope, lvl int, s ast.Stmt) soltype.Type {
 		// both roles.
 		var t soltype.Type = &soltype.UndefinedType{}
 		if s.Expr != nil {
+			// A returned closure takes its parameters' types from the written return type.
+			if c.fn != nil && c.fn.returnAnn != nil {
+				c.setClosureContext(s.Expr, c.fn.returnAnn)
+			}
 			t = c.inferExpr(scope, lvl, s.Expr)
 		}
 		if c.fn != nil {

@@ -280,6 +280,54 @@ func TestInferIncompatibleBorrowJoinReturnsUnion(t *testing.T) {
 		values["f"])
 }
 
+// TestInferUnionFieldReadThroughBorrow covers a field typed by a union read through a borrowed
+// parameter. The receiver lends each object member of the union, so `x.inner` off `x: &C` with
+// `inner: Box | null` reads as `&Box | null` and cannot fill an owned `Box | null`.
+func TestInferUnionFieldReadThroughBorrow(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "KeptAsOwned",
+			src: `class Box { v: number }
+class C { readonly inner: Box | null }
+fn g(x: &C, keep: &mut Array<Box | null>) -> undefined {
+  keep.push(x.inner)
+  return undefined
+}`,
+			want: []string{"3:30-3:40: cannot use borrowed &Box as owned Box | null"},
+		},
+		{
+			// The read yields a borrow, so binding it needs the borrow written, as a read of
+			// an object-typed field does.
+			name: "BindingNeedsWrittenBorrow",
+			src: `class Box { v: number }
+class C { readonly inner: Box | null }
+fn g(x: &C) -> number {
+  val b = x.inner
+  return 0
+}`,
+			want: []string{"4:11-4:18: this value is borrowed by its destination, so write the borrow: `&`"},
+		},
+		{
+			name: "WrittenBorrow",
+			src: `class Box { v: number }
+class C { readonly inner: Box | null }
+fn g(x: &C) -> &(Box | null) {
+  return &x.inner
+}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
 // A read of a conflicting field off an incompatible-borrow union yields the
 // covariant union of the field types. `r.x` over `&'a mut {x: number} | &'b mut {x:
 // string}` reads `number | string` via the union read rule, the read-until-narrowed
