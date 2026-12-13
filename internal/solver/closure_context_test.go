@@ -48,7 +48,7 @@ val got = each(fn (k) { return p[k] })`,
 			name: "StoreIntoField",
 			src: `
 fn got() -> number {
-  val mut o: {f: fn (k: "x" | "y") -> number} = {f: fn (k: "x" | "y") { return 0 }}
+  val mut o: {f: fn (k: "x" | "y") -> number} = {f: fn (k) { return 0 }}
   o.f = fn (k) { return p[k] }
   return o.f("x")
 }`,
@@ -70,7 +70,7 @@ fn got() -> undefined {
 			name: "StoreThroughConstantStringKey",
 			src: `
 fn got() -> undefined {
-  val mut o: {f: fn (k: "x" | "y") -> number} = {f: fn (k: "x" | "y") { return 0 }}
+  val mut o: {f: fn (k: "x" | "y") -> number} = {f: fn (k) { return 0 }}
   o["f"] = fn (k) { return p[k] }
   return undefined
 }`,
@@ -81,7 +81,7 @@ fn got() -> undefined {
 			name: "StoreIntoNestedField",
 			src: `
 fn got() -> undefined {
-  val mut o: {inner: {f: fn (k: "x" | "y") -> number}} = {inner: {f: fn (k: "x" | "y") { return 0 }}}
+  val mut o: {inner: {f: fn (k: "x" | "y") -> number}} = {inner: {f: fn (k) { return 0 }}}
   o.inner.f = fn (k) { return p[k] }
   return undefined
 }`,
@@ -147,7 +147,7 @@ val f: fn (b: &Box) -> number = fn (b) {
 			name: "StoreIntoField",
 			src: `
 fn g() -> undefined {
-  val mut o: {f: fn (b: &Box) -> number} = {f: fn (b: &Box) { return 0 }}
+  val mut o: {f: fn (b: &Box) -> number} = {f: fn (b) { return 0 }}
   o.f = fn (b) {
     val owned: Box = b
     return 0
