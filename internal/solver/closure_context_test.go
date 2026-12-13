@@ -67,6 +67,36 @@ fn got() -> undefined {
 			want:    "fn () -> undefined",
 		},
 		{
+			name: "StoreThroughConstantStringKey",
+			src: `
+fn got() -> undefined {
+  val mut o: {f: fn (k: "x" | "y") -> number} = {f: fn (k: "x" | "y") { return 0 }}
+  o["f"] = fn (k) { return p[k] }
+  return undefined
+}`,
+			binding: "got",
+			want:    "fn () -> undefined",
+		},
+		{
+			name: "StoreIntoNestedField",
+			src: `
+fn got() -> undefined {
+  val mut o: {inner: {f: fn (k: "x" | "y") -> number}} = {inner: {f: fn (k: "x" | "y") { return 0 }}}
+  o.inner.f = fn (k) { return p[k] }
+  return undefined
+}`,
+			binding: "got",
+			want:    "fn () -> undefined",
+		},
+		{
+			// `k` takes its type from the annotation, and `b` keeps a variable since its type
+			// names the annotation's own `'a`.
+			name:    "LifetimeGenericAnnotationTypesItsOtherParameters",
+			src:     `val got: fn <'a>(b: &'a Box, k: "x" | "y") -> &'a Box = fn (b, k) { val n = p[k] return b }`,
+			binding: "got",
+			want:    "fn <'a>(b: &'a Box, k: \"x\" | \"y\") -> &'a Box",
+		},
+		{
 			name:    "ReturnOfWrittenReturnType",
 			src:     `fn got() -> fn (k: "x" | "y") -> number { return fn (k) { return p[k] } }`,
 			binding: "got",
@@ -243,6 +273,33 @@ val got = apply(1, fn (x) { return "s" })`,
 			binding: "got",
 			want:    "fn <T>(x: T, n: number) -> T",
 			errs:    []string{"5:69-5:70: cannot constrain number <: string"},
+		},
+		{
+			// `o` is an unannotated parameter, so it declares no field `f` when the closure is
+			// stored and `k` keeps a variable.
+			name: "StoreIntoUnannotatedParameter",
+			src: `
+val got = fn (mut o) {
+  o.f = fn (k) { return k }
+  return undefined
+}`,
+			binding: "got",
+			want:    "fn <T0>(o: {f: 'static fn (k: T0) -> T0}) -> undefined",
+		},
+		{
+			// A call result names no declared place, so neither store gives `k` a type, and the
+			// store's own check accepts each closure.
+			name: "StoreIntoCallResult",
+			src: `
+declare fn mk() -> &mut {f: fn (k: "x" | "y") -> number}
+declare fn mks() -> &mut Array<fn (k: "x" | "y") -> number>
+fn got() -> undefined {
+  mk().f = fn (k) { return 0 }
+  mks()[0] = fn (k) { return 0 }
+  return undefined
+}`,
+			binding: "got",
+			want:    "fn () -> undefined",
 		},
 		{
 			// The context's borrow binds `b` at a lifetime of its own, which the closure's
