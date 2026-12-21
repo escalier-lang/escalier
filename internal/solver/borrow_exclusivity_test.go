@@ -522,7 +522,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					}
 				}
 			`,
-			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// shrink can remove an element behind its signature, so passing `&mut arr` to it is a
 		// mutable use like a call of pop.
@@ -534,7 +534,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:25-9:33: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:25-9:33: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A push removes nothing, but the rule covers every mutable use, since the checker
 		// cannot tell from a signature which callees remove.
@@ -546,7 +546,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:6-9:9: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:6-9:9: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A second call that takes `&mut arr` is a mutable use too, even one that returns an
 		// element borrow of its own.
@@ -559,7 +559,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					h.x = 2
 				}
 			`,
-			want: []string{"9:20-9:28: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:20-9:28: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// An argument of an enclosing call that has not returned holds f during the pop.
 		"ElementBorrowInAPendingArgument": {
@@ -571,7 +571,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					keep(f, arr.pop())
 				}
 			`,
-			want: []string{"11:14-11:17: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"11:14-11:17: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// An element borrow written with a constant index borrows a place below arr.
 		"ConstantIndexBorrow": {
@@ -582,7 +582,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A dynamic index stands for the whole array, and the borrow still reaches an element.
 		"DynamicIndexBorrow": {
@@ -593,7 +593,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A borrow parameter is the container when the body takes elements through it.
 		"ContainerReachedThroughABorrowParameter": {
@@ -604,7 +604,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:19-9:20: cannot borrow 'r' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:19-9:20: cannot borrow 'r' as mutable for this call while 'f' borrows its contents"},
 		},
 		// a borrows the whole array, so the pop through a reaches the element f borrows.
 		"PopThroughAWholeBorrow": {
@@ -616,7 +616,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"10:19-10:20: cannot borrow 'a' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"10:19-10:20: cannot borrow 'a' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A call result holds what the callee hands back through the borrow, which the
 		// checker cannot tell apart from the borrow itself. So the result of same counts as a
@@ -629,7 +629,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					a.push({x: 2})
 				}
 			`,
-			want: []string{"9:6-9:9: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:6-9:9: cannot borrow 'arr' as mutable for this call while 'a' borrows its contents"},
 		},
 		// reset can pop from b.items and hand the element f borrows to a new owner.
 		"ElementBorrowThroughAField": {
@@ -643,7 +643,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"12:12-12:18: cannot borrow 'b' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"12:12-12:18: cannot borrow 'b' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A callee cannot move a field out through `&mut`. Reading b.inner through the
 		// borrow yields a borrow, so reset can only overwrite the field, and f still reaches
@@ -730,7 +730,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"9:19-9:22: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// h holds a copy of f's borrow of an element, which the pop can remove.
 		"CopiedElementBorrow": {
@@ -742,7 +742,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					h.x = 1
 				}
 			`,
-			want: []string{"10:19-10:22: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"10:19-10:22: cannot borrow 'arr' as mutable for this call while 'h' borrows its contents"},
 		},
 		// The outer call's first slot holds what first handed back, which can be the element
 		// the pop removes, and that slot is live until keep returns.
@@ -754,7 +754,20 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					keep(first(&mut arr), arr.pop())
 				}
 			`,
-			want: []string{"10:28-10:31: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"10:28-10:31: cannot borrow 'arr' as mutable for this call while argument 1 of 'keep' borrows its contents"},
+		},
+		// The receiver of take holds the element firstCell handed back, and it is live until
+		// take returns.
+		"CallResultInAPendingReceiver": {
+			src: `
+				declare class Cell { x: number, take(&mut self, popped: Cell | undefined) -> undefined }
+				declare fn firstCell<'a>(a: &'a mut Array<Cell>) -> &'a mut Cell
+
+				fn g(mut arr: Array<Cell>) -> undefined {
+					firstCell(&mut arr).take(arr.pop())
+				}
+			`,
+			want: []string{"11:31-11:34: cannot borrow 'arr' as mutable for this call while the receiver of 'take' borrows its contents"},
 		},
 		// clear takes `&mut self`, and a Set's internals are unknown, so it may remove the
 		// element f borrows.
@@ -769,7 +782,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"11:6-11:7: cannot borrow 's' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"11:6-11:7: cannot borrow 's' as mutable for this call while 'f' borrows its contents"},
 		},
 		// delete hands nothing back, but it takes `&mut self` and a Map's internals are
 		// unknown, so the call may remove the value f borrows.
@@ -784,7 +797,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"11:20-11:21: cannot borrow 'm' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"11:20-11:21: cannot borrow 'm' as mutable for this call while 'f' borrows its contents"},
 		},
 		// firstB can hand back an element of b.items, which reset can pop, though Box itself
 		// is an object type.
@@ -800,7 +813,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"13:12-13:18: cannot borrow 'b' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"13:12-13:18: cannot borrow 'b' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A Record has an index signature, so touchR can delete the entry f borrows.
 		"CallResultOfARecord": {
@@ -814,7 +827,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"12:13-12:19: cannot borrow 'r' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"12:13-12:19: cannot borrow 'r' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A field of a class declared in Escalier is fixed like a field of an object type.
 		"ClassFieldBorrowCannotBeRemovedOk": {
@@ -888,7 +901,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"10:19-10:20: cannot borrow 'a' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"10:19-10:20: cannot borrow 'a' as mutable for this call while 'f' borrows its contents"},
 		},
 		// A call with two slots that take arr reports once.
 		"TwoSlotsOfOneCallReportOnce": {
@@ -901,7 +914,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"11:11-11:19: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"11:11-11:19: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 		},
 		// One loan, a, fills both slots of the call, and the error blames the first slot.
 		"OneLoanInTwoSlotsBlamesTheFirst": {
@@ -915,7 +928,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 					f.x = 1
 				}
 			`,
-			want: []string{"12:11-12:12: cannot borrow 'a' as mutable for this call while a borrow of its contents is live"},
+			want: []string{"12:11-12:12: cannot borrow 'a' as mutable for this call while 'f' borrows its contents"},
 		},
 		// Two dynamic indices borrow whole elements, and neither reaches inside the other.
 		"TwoDynamicElementBorrowsOk": {
@@ -965,7 +978,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 						}
 					}
 				`,
-				want: []string{"9:20-9:23: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+				want: []string{"9:20-9:23: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 			},
 			"HelperCallInsideALoopOverAMutableBorrow": {
 				src: `
@@ -976,7 +989,7 @@ func TestContentsBorrowedByMutableCall(t *testing.T) {
 						}
 					}
 				`,
-				want: []string{"9:27-9:35: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live"},
+				want: []string{"9:27-9:35: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents"},
 			},
 		*/
 		// R1's grow example. The checker does not yet bind the loop variable of

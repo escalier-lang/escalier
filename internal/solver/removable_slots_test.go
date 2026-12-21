@@ -20,7 +20,7 @@ fn g(mut arr: Array<Flat>) -> undefined {
 }`
 	res := InferModuleAgainstStdlib(parseModule(t, src), benchTree, Options{})
 	requireBlame(t, src, res.Errors,
-		"5:15-5:18: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live",
+		"5:15-5:18: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents",
 		"arr", "first(&mut arr)")
 }
 
@@ -109,7 +109,7 @@ func TestContentsBorrowedByContainerType(t *testing.T) {
 			f.x = 1
 		}
 	`
-	rejected := []string{"9:11-9:17: cannot borrow 'c' as mutable for this call while a borrow of its contents is live"}
+	rejected := []string{"9:11-9:17: cannot borrow 'c' as mutable for this call while 'f' borrows its contents"}
 
 	tests := map[string]struct {
 		// types declares what `ty` names, on one line so every case keeps the same spans.
