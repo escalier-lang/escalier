@@ -28,12 +28,20 @@ The rules rest on the ownership model in
 - A `'static` borrow, of either kind, reaches a value that lives for the rest of
   the program, such as module-level state.
 
+The subsections below open with a status line. "Current behaviour" describes
+what the compiler on `main` does today. "Proposal" describes behaviour that is not
+built, and in most cases not yet decided. A rule that an open pull request adds
+is called out by number, since it is not on `main` until that PR merges.
+
 ## 2. Escalier packages
 
 An Escalier package's signatures carry ownership, because the checker infers it
 from the source. An importer sees the same types the package's own code does.
 
 ### 2.1 Module-level values
+
+_Status: Current behaviour on `main`, except the owned-parameter rule, which
+#2215 adds and which has not merged._
 
 A module-level `val` or `var` is shared by every function in the package and
 every importer. It lives for the whole program.
@@ -58,6 +66,9 @@ These rules check direct uses inside function bodies and in `val mut`
 initializers. Section 2.4 lists the moves they miss.
 
 ### 2.2 Functions that return reference values
+
+_Status: Current behaviour on `main`. The last paragraphs contrast it with the
+proposal in 2.5._
 
 The inferred return type says whether the caller owns the result:
 
@@ -123,6 +134,9 @@ returns an immutable borrow, or a mutable borrow when callers may change it.
 
 ### 2.3 Scripts
 
+_Status: Current behaviour on `main`. The test that covers it is added by #2215,
+which has not merged._
+
 A script's top-level bindings are locals of one body, not module-level values.
 A closure in a script that passes a top-level value to an owned parameter takes
 the value, and a later use of it is a use-after-move.
@@ -130,6 +144,8 @@ the value, and a later use of it is a use-after-move.
 `internal/solver/owned_param_move_test.go`, covers this.
 
 ### 2.4 Gaps in the module-level rules
+
+_Status: Current behaviour on `main`. Each gap is an open bug._
 
 The rules in 2.1 run only inside function bodies and `val mut` initializers.
 Three cases slip past them:
@@ -147,7 +163,7 @@ Three cases slip past them:
 
 ### 2.5 Proposal: module-level bindings as `'static` borrows
 
-This is a proposal, not a decision. #2234 tracks implementing it.
+_Status: Proposal, not a decision. #2234 tracks implementing it._
 
 The module owns each module-level value, and every use of the binding reads it
 through a `'static` borrow. That covers uses in other initializers as well as
@@ -219,11 +235,15 @@ declarations, and the rules below pick an ownership for each position.
 
 ### 3.1 Consts
 
+_Status: Current behaviour on `main`._
+
 `export declare const items: readonly number[]` is a module-level value of the
 package. Rule 2.1 applies unchanged: a function body in the importer may borrow
 `d.items` but may not move it.
 
 ### 3.2 Return types
+
+_Status: Current behaviour on `main`._
 
 A function's return type decides whether the caller owns the result.
 
@@ -253,6 +273,10 @@ another, and a qualified reference such as `ro.Items` resolves.
 aliases.
 
 ### 3.3 Parameters
+
+_Status: Current behaviour on `main`, except the rule for module-level
+arguments, which #2215 adds and which has not merged. #2222 tracks a policy that
+would replace these guesses._
 
 A `.d.ts` parameter has no ownership meaning, so the conversion picks one. The
 interop rules I1 to I3 in `planning/ownership_rules/requirements.md` decide it:
@@ -284,6 +308,8 @@ borrow and a mutable borrow.
 
 ### 3.4 Known gaps
 
+_Status: Current behaviour on `main`. Each gap is an open issue._
+
 - A readonly collection in an interface field stays owned, because the field is
   not in a return position. #2218 lists this as a case to decide on.
 - `val mut m = d.make()` on a borrowed result has no effect, since a borrow's
@@ -291,6 +317,9 @@ borrow and a mutable borrow.
   #2223 tracks a diagnostic at the binding itself.
 
 ### 3.5 Guesses, heuristics and overrides
+
+_Status: Mixed. The guesses and the receiver-mutability heuristic are current
+behaviour. The other heuristics, and loading override files, are proposals._
 
 A `.d.ts` file says nothing about ownership, mutability or lifetimes, so every
 answer the conversion gives is a guess, and some guesses will be wrong. The
@@ -360,6 +389,9 @@ return and parameter ownership, mutability and lifetimes, as 4.3 says.
 
 ## 4. Fresh versus shared readonly returns
 
+_Status: Proposal, tracked by #2219. Only the default in 4.1 is current
+behaviour._
+
 Every readonly return is an immutable `'static` borrow today. That is sound but
 too strict for a function that builds a new collection on each call:
 
@@ -375,12 +407,16 @@ other readonly return stays a `'static` borrow.
 
 ### 4.1 Default
 
+_Status: Current behaviour on `main`, and the proposal keeps it._
+
 A return that no signal decides stays an immutable `'static` borrow. Treating a
 shared collection as owned lets the caller mutate state the package still
 reads, which is unsound. Treating a fresh one as a borrow only rejects a
 program that would have been safe.
 
 ### 4.2 Signals
+
+_Status: Proposal. None of these signals is implemented._
 
 The signals below are listed from strongest to weakest. The first one that
 gives an answer decides.
@@ -408,6 +444,8 @@ signals pointing to a fresh value, so it becomes owned.
 
 ### 4.3 Overrides
 
+_Status: Proposal. Overrides do not reach return ownership yet._
+
 Heuristics will guess wrong for some packages, so the override mechanism has to
 reach return ownership. An override picks one of three answers for a return:
 owned, an immutable `'static` borrow, or a mutable `'static` borrow. The last is
@@ -418,6 +456,8 @@ per-package overrides. One override file per package should answer all three
 questions.
 
 ### 4.4 Done when
+
+_Status: Proposal. These are the completion criteria for #2219._
 
 #2219 is done when the heuristics in 4.2 are implemented in
 `internal/dts_to_esc/ref_rewrite.go` and this document matches them. A return
@@ -433,6 +473,9 @@ The `std:*` and `web:*` pseudo-packages are generated from TypeScript's
 a different path from npm packages, and the rules in section 3 do not all apply.
 
 ### 5.1 How the generator treats readonly types
+
+_Status: Current behaviour on `main`, except the rule that a package call moves
+none of its arguments, which #2215 adds and which has not merged._
 
 The generator merges each readonly twin into its mutable class. The members of
 `ReadonlyArray<T>` join `class Array<T>` as `&self` methods, and a reference to
@@ -462,6 +505,8 @@ run loads.
 
 ### 5.2 Why the standard library differs
 
+_Status: Current behaviour on `main`, with the reasons for it._
+
 Most standard-library functions that return a collection build a new one, such
 as `Array.prototype.map`, `Object.keys` and `Intl.getCanonicalLocales`. A
 `'static` borrow on those would reject ordinary code like
@@ -480,7 +525,9 @@ reach them even if the generator applied it.
 
 ### 5.3 Proposed decisions for the standard library
 
-These are proposals. They take effect when the work that changes the generator
+_Status: Proposal. Nothing here is implemented._
+
+These decisions take effect when the work that changes the generator
 adopts them.
 
 1. **The generator does not borrow readonly returns.** The npm rule in 3.2 stays
@@ -502,6 +549,8 @@ adopts them.
    after regenerating, so snapshots and fixtures stay in sync.
 
 ### 5.4 Open questions
+
+_Status: Undecided._
 
 - Whether a readonly property of a standard-library interface should read as a
   `'static` borrow, or as an owned value the holder cannot make mutable. The
