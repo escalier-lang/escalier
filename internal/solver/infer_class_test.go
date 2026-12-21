@@ -3912,6 +3912,13 @@ func TestInferMethodCallOnUnannotatedCallbackParam(t *testing.T) {
 			`,
 			want: []string{"cannot constrain immutable Array<number> <: mutable Array<number>"},
 		},
+		{
+			// The callback's own `?` lets its parameter be `undefined`, so the method is
+			// not looked up on the declared type.
+			name: "a mutating method on a callback parameter marked optional",
+			src:  apply("b: &mut Box", "fn (inner?) { inner.bump() }"),
+			want: []string{"object is missing property: bump"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

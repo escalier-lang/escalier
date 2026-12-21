@@ -694,8 +694,10 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written {
 			c.addUnannotatedParamVar(v)
 			// A member read in the body looks a method up on the type the callee declares
-			// for the parameter, as it would under an annotation.
-			if declared, ok := declaredParamType(argSig, i); ok && !rest {
+			// for the parameter, as it would under an annotation. A callback's own `p?`
+			// parameter may be `undefined` in the body, so the declared type does not
+			// describe it.
+			if declared, ok := declaredParamType(argSig, i); ok && !rest && !p.Optional {
 				c.addDeclaredParamType(v, declared)
 			}
 		}
