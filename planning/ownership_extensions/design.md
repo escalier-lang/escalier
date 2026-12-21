@@ -969,7 +969,7 @@ fn grow(mut arr: Array<Flat>) -> undefined {
 
 fn loopPop(mut arr: Array<Flat>) -> undefined {
     for f in &mut arr {
-        val owned = arr.pop()   // error: cannot borrow 'arr' as mutable for this call while a borrow of its contents is live
+        val owned = arr.pop()   // error: cannot borrow 'arr' as mutable for this call while 'f' borrows its contents
         f.x = 1                 // f is still live here, and owned can name the same Flat
     }
 }

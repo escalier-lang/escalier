@@ -1550,7 +1550,7 @@ func (d *bodyDataflow) checkContentsBorrowed(ev *callEvent, at liveness.StmtRef,
 			if m == r || !m.checked() || m.closure() || m.ev.borrow != mutableBorrow || !placesOverlap(m.ev.place, r.ev.place) {
 				continue
 			}
-			held, live := d.contentsHold(m, r, depth, ev, at)
+			held, holder, live := d.contentsHold(m, r, depth, ev, at)
 			if !live {
 				continue
 			}
@@ -1563,6 +1563,7 @@ func (d *bodyDataflow) checkContentsBorrowed(ev *callEvent, at liveness.StmtRef,
 			}
 			d.report(&ContentsBorrowedError{
 				Place:  writtenPlaceName(named, d.placeName(r.ev.place)),
+				Holder: holder,
 				node:   filled,
 				borrow: held.Span(),
 			})
@@ -1605,7 +1606,8 @@ func slotExpr(call *ast.CallExpr, slot callSlot) ast.Expr {
 
 // contentsHold reports whether the loan m holds a borrow of a value that a callee holding r
 // could remove from r's container, and whether that borrow is live once ev.call returns. It
-// returns the expression that made the borrow. `depth` is how many links below its root r's
+// returns the expression that made the borrow, and a phrase for ContentsBorrowedError.Holder
+// that names what keeps the borrow live. `depth` is how many links below its root r's
 // borrow reaches, and m overlaps r. A callee removes a value when it takes it out of a slot
 // and hands it to a new owner, as `pop` does. m holds such a borrow in one of two ways:
 //
@@ -1617,16 +1619,23 @@ func slotExpr(call *ast.CallExpr, slot callSlot) ast.Expr {
 //     record. The result of `first(&mut arr)` holds what the callee hands back through the
 //     borrow of arr, which can be an element. m then holds such a borrow when the deeper of
 //     m's value and r's container holds a removable slot, as holdsRemovable decides.
-func (d *bodyDataflow) contentsHold(m, r *liveLoan, depth int, ev *callEvent, at liveness.StmtRef) (ast.Node, bool) {
+func (d *bodyDataflow) contentsHold(m, r *liveLoan, depth int, ev *callEvent, at liveness.StmtRef) (ast.Node, string, bool) {
 	deeper := d.borrowDepth(m) > depth
 	if deeper && d.removedOnPath(m, depth) {
+		// A binding the program uses after the call is named before a slot of a pending call,
+		// since the reader can find the binding's later use in the source.
+		for _, k := range slices.Sorted(maps.Keys(m.holders)) {
+			h := m.holders[k]
+			if d.heldPlaceLive(h, at, false) || d.placeUsedLaterAt(h.place, ev, at) {
+				return m.ev.node, fmt.Sprintf("'%s'", d.placeName(h.place)), true
+			}
+		}
+		if slots := sortedSlots(m.slots); len(slots) > 0 {
+			return m.ev.node, d.slotName(slots[0]), true
+		}
 		// A temporary holds m only until the expression that reads it, which runs before the
 		// call starts, so m.scoped alone does not keep it live across the call.
-		live := m.static || m.returned || len(m.slots) > 0 || d.usedLaterAt(m, ev, at)
-		for _, h := range m.holders {
-			live = live || d.heldPlaceLive(h, at, false)
-		}
-		return m.ev.node, live
+		return m.ev.node, "", m.static || m.returned
 	}
 
 	// What a callee hands back through m lies somewhere inside the value m borrows. When m
@@ -1638,21 +1647,55 @@ func (d *bodyDataflow) contentsHold(m, r *liveLoan, depth int, ev *callEvent, at
 		inner = m
 	}
 	if !d.holdsRemovable(loanOperand(inner)) {
-		return nil, false
+		return nil, "", false
 	}
 
-	for slot := range m.slots {
+	for _, slot := range sortedSlots(m.slots) {
 		if !m.heldSlots.Contains(slot) {
-			return m.ev.node, true
+			return m.ev.node, d.slotName(slot), true
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(m.holders)) {
 		h := m.holders[k]
 		if !h.own && (d.heldPlaceLive(h, at, false) || d.placeUsedLaterAt(h.place, ev, at)) {
-			return h.node, true
+			return h.node, fmt.Sprintf("'%s'", d.placeName(h.place)), true
 		}
 	}
-	return nil, false
+	return nil, "", false
+}
+
+// sortedSlots returns the slots in source order: by the start of their call, then with the
+// receiver before the arguments in order.
+func sortedSlots(slots set.Set[callSlot]) []callSlot {
+	sorted := make([]callSlot, 0, len(slots))
+	for slot := range slots {
+		sorted = append(sorted, slot)
+	}
+	slices.SortFunc(sorted, func(a, b callSlot) int {
+		if c := cmp.Compare(a.call.Span().Start.Offset, b.call.Span().Start.Offset); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+	return sorted
+}
+
+// slotName returns the phrase a message names `slot` by. That is the place written in the
+// slot, as in `'f'` for the first argument of `keep(f, arr.pop())`, or else the slot's
+// position in its call, as in `argument 1 of 'keep'` or `the receiver of 'take'`.
+func (d *bodyDataflow) slotName(slot callSlot) string {
+	filled := slotExpr(slot.call, slot)
+	if p, ok := d.exprPlace(filled); ok {
+		return fmt.Sprintf("'%s'", writtenPlaceName(filled, d.placeName(p)))
+	}
+	callee := "a call"
+	if name := calleeName(slot.call.Callee); name != "" {
+		callee = fmt.Sprintf("'%s'", name)
+	}
+	if slot.index == selfIndex {
+		return "the receiver of " + callee
+	}
+	return fmt.Sprintf("argument %d of %s", slot.index+1, callee)
 }
 
 // removedOnPath reports whether a callee holding a borrow `depth` links below the root of m's

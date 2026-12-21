@@ -105,7 +105,11 @@ func kindName(mut bool) string {
 // `declare fn first<'a>(a: &'a mut Array<Flat>) -> &'a mut Flat`.
 type ContentsBorrowedError struct {
 	// Place names what the call takes mutably, `arr` for `arr.pop()`.
-	Place  string
+	Place string
+	// Holder names what keeps the borrow of the contents live: a binding used after the call,
+	// as in `'f'`, or a slot of a call that has not returned, as in `argument 1 of 'keep'`.
+	// It is empty for a borrow that outlives the body, such as one the body returns.
+	Holder string
 	node   ast.Node
 	borrow ast.Span
 }
@@ -114,7 +118,10 @@ func (*ContentsBorrowedError) isSolverError()        {}
 func (e *ContentsBorrowedError) Span() ast.Span      { return e.node.Span() }
 func (e *ContentsBorrowedError) Related() []ast.Span { return []ast.Span{e.borrow} }
 func (e *ContentsBorrowedError) Message() string {
-	return fmt.Sprintf("cannot borrow '%s' as mutable for this call while a borrow of its contents is live", e.Place)
+	if e.Holder == "" {
+		return fmt.Sprintf("cannot borrow '%s' as mutable for this call while a borrow of its contents is live", e.Place)
+	}
+	return fmt.Sprintf("cannot borrow '%s' as mutable for this call while %s borrows its contents", e.Place, e.Holder)
 }
 
 // MoveWhileBorrowedError reports a move of data a live borrow still reaches. After
