@@ -289,6 +289,11 @@ interop rules I1 to I3 in `planning/ownership_rules/requirements.md` decide it:
   instead, under I1.
 - An array parameter stays owned. `sortInPlace(xs: number[])` converts to
   `fn (xs: Array<number>) -> undefined`, so the call moves a local array.
+  This is a gap, not a design choice. `applyBorrowDefaults` in
+  `internal/dts_to_esc/borrow_defaults.go` borrows a parameter only when the
+  package declares its type as an object, and `Array` comes from the standard
+  library. A tuple parameter such as `[number, number]` does become a mutable
+  borrow, and I3 calls for one on an array as well. #2222 tracks fixing this.
 
 Passing a module-level value to an owned package parameter is not reported as a
 move, because the parameter's ownership is a guess. A borrow the argument
