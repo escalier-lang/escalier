@@ -173,9 +173,9 @@ func (c *checker) tryOverloadArm(
 	// call shape applyCallShape builds does.
 	shape := &soltype.FuncType{Params: callShapeParams, Ret: c.freshAt(lvl), Throws: c.freshAt(lvl), Lt: c.ctx.freshLifetime(lvl)}
 	errs := c.ctx.Constrain(inst, shape)
-	// A function's lifetime does not decide which arm matches. The winning arm's errors still
-	// carry each FuncKeptForStaticError, which sortFuncKeptForStatic settles when it is reported.
-	if hasHardError(withoutFuncLifetimeErrs(slices.Clone(errs))) {
+	// A function's lifetime does not decide which arm matches. Each 'static-slot requirement the
+	// winning arm queued stays on Context.staticSlots for blameConstraintErrors to take.
+	if hasHardError(errs) {
 		return false, nil
 	}
 	return true, errs

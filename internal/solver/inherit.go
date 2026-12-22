@@ -180,7 +180,7 @@ func (c *checker) checkOverriddenName(
 	for _, goal := range goals {
 		// The trial rolls its bounds back, so measuring an override records nothing on the
 		// types the class registered.
-		if !hasHardError(c.ctx.trialUnderProbe(rigid.apply(goal.sub), rigid.apply(goal.super))) {
+		if c.ctx.trialUnderProbe(rigid.apply(goal.sub), rigid.apply(goal.super)).fits() {
 			continue
 		}
 		c.report(&IncompatibleOverrideError{

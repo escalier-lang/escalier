@@ -222,7 +222,7 @@ func schemeFuncType(s TypeScheme) (*soltype.FuncType, bool) {
 
 // sameType reports whether a and b are each a subtype of the other.
 func (c *checker) sameType(a, b soltype.Type) bool {
-	return len(c.ctx.trialUnderProbe(a, b)) == 0 && len(c.ctx.trialUnderProbe(b, a)) == 0
+	return c.ctx.trialUnderProbe(a, b).clean() && c.ctx.trialUnderProbe(b, a).clean()
 }
 
 // setArgClosureContexts records the context of each function expression among e's arguments.

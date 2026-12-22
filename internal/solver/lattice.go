@@ -402,7 +402,7 @@ func subsumeMembers(c *Context, parts []soltype.Type, drops func(c *Context, m, 
 // decision reached keeps the bounds it had. Every display-time pass that compares
 // one type against another asks through here.
 func subtypeHolds(c *Context, sub, super soltype.Type) bool {
-	return !hasHardError(c.trialUnderProbe(sub, super))
+	return c.trialUnderProbe(sub, super).fits()
 }
 
 // concreteMember reports whether t carries no free type or lifetime variable. A

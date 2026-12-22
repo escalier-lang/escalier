@@ -556,6 +556,45 @@ func TestEscapingClosureCapture(t *testing.T) {
 				}
 			`,
 		},
+		// reg keeps both closures of the object, so it keeps the borrow each one holds.
+		"ArgumentHoldingTwoClosuresKeepsBothCaptures": {
+			src: `
+				declare fn reg(h: {a: 'static fn () -> undefined, b: 'static fn () -> undefined}) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go() -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					reg({a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+				}
+			`,
+			want: []string{
+				"8:10-8:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains",
+				"9:10-9:12: cannot borrow 'q' as immutable while 'q.x' is borrowed as mutable by the 'h' that 'reg' retains",
+			},
+		},
+		// The type of r is unknown when the closure over it is written, so sink cannot keep that
+		// closure, even beside one whose borrow it could keep.
+		"StoreOfAClosureOverAnUnsettledLocalRejected": {
+			src: `
+				var sink: 'static fn () -> undefined = fn () {}
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(c: boolean) -> undefined {
+					val p = {x: 1}
+					val r = make()
+					val a = fn () { see(&p) }
+					val b = fn () { r }
+					val f = if c { a } else { b }
+					sink = f
+				}
+				fn make() {
+					if false { go(true) }
+					return {x: 1}
+				}
+			`,
+			want: []string{"10:13-10:14: `f` borrows `r`, but `sink` keeps it for 'static; pass a function that borrows nothing, or declare `r` at module level"},
+		},
 		// Two closures that only read p each keep an immutable borrow of it.
 		"TwoGlobalClosuresReadingOneLocalOk": {
 			src: `

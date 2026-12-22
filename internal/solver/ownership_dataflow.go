@@ -1556,7 +1556,7 @@ func (d *bodyDataflow) run(ev *runEvent, at liveness.StmtRef, s *dataflowState) 
 // keepCaptureLoans runs at the point `at` of store. Each closure the store keeps holds loans of
 // the locals it captures. keepCaptureLoans keeps each such loan rooted at a local that
 // store.locals lists for the rest of the program, through a kept loan of each place the closure
-// reads or writes under the local, as capturedAccesses finds them. recordKeptCaptures accepted
+// reads or writes under the local, as capturedAccesses finds them. keepCaptures accepted
 // each of those locals. The closures are those noteStoreWrites reads:
 //
 //   - each closure written in the stored value;

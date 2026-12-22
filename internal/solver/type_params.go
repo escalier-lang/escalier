@@ -77,7 +77,7 @@ func (c *checker) resolveTypeParams(scope *Scope, lvl int, params []*ast.TypePar
 			c.checkDefaultAgainstBounds(p, out, i)
 		}
 		if out[i].LowerBound != nil && out[i].UpperBound != nil {
-			c.blameConstraintErrors(p.LowerBound, c.ctx.trialUnderProbe(out[i].LowerBound, out[i].UpperBound))
+			c.blameConstraintErrors(p.LowerBound, c.ctx.requeue(c.ctx.trialUnderProbe(out[i].LowerBound, out[i].UpperBound)))
 		}
 	}
 	return out
@@ -96,10 +96,10 @@ func (c *checker) checkDefaultAgainstBounds(p *ast.TypeParam, out []*soltype.Typ
 	sub := c.ctx.skolemizeParams(siblings)
 	def := out[i].Default.Accept(sub, soltype.Positive)
 	if out[i].UpperBound != nil {
-		c.blameConstraintErrors(p.Default, c.ctx.trialUnderProbe(def, out[i].UpperBound.Accept(sub, soltype.Positive)))
+		c.blameConstraintErrors(p.Default, c.ctx.requeue(c.ctx.trialUnderProbe(def, out[i].UpperBound.Accept(sub, soltype.Positive))))
 	}
 	if out[i].LowerBound != nil {
-		c.blameConstraintErrors(p.Default, c.ctx.trialUnderProbe(out[i].LowerBound.Accept(sub, soltype.Positive), def))
+		c.blameConstraintErrors(p.Default, c.ctx.requeue(c.ctx.trialUnderProbe(out[i].LowerBound.Accept(sub, soltype.Positive), def)))
 	}
 }
 

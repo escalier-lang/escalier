@@ -1404,6 +1404,6 @@ func TestTrialUnderProbeRestoresShallowestAssumed(t *testing.T) {
 	seen := newSeenPairs()
 	seen.assumed[constraintKey{subOuter, superOuter, false}] = 0
 
-	require.Empty(t, Messages(c.trialUnderProbeSeen(subInner, superInner, seen.Clone())))
+	require.Empty(t, Messages(c.trialUnderProbeSeen(subInner, superInner, seen.Clone()).errs))
 	require.Equal(t, math.MaxInt, c.shallowestAssumed)
 }

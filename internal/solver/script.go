@@ -156,15 +156,17 @@ func (c *checker) inferScriptIn(scope *Scope, script *ast.Script) (*Scope, *Info
 	// Every function expression the script wrote has been typed, so each one's return type is
 	// final. Report each function whose return type no finite value inhabits.
 	c.checkCanReturn()
+	c.resolveStaticSlots()
 	c.checkRigidLifetimes()
 	c.checkCallOnlyParams()
-	c.settleTentativeFuncEscapes()
 	// The script's top level is the outermost body, so every read off an inferred receiver
 	// it or its functions made is decided here.
 	c.pendingRecvReads = append(c.pendingRecvReads, c.fn.inferredRecvReads...)
 	c.checkPendingRecvReads()
 	c.pendingMutations = append(c.pendingMutations, c.fn.unsettledMutations...)
 	c.checkPendingMutations()
+	// The two checks above can constrain a function into a 'static slot too.
+	c.resolveStaticSlots()
 	// Every flow is settled and every body is walked, so the dataflow pass can read the
 	// events of the script's bodies.
 	c.runOwnershipDataflow()

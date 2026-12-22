@@ -62,8 +62,11 @@ import (
 // supertype-side candidate each implied goal settled on, one entry per goal that
 // had a choice to make, and the union-super rule reads it to name an ambiguous or
 // variable-pinning commit.
+//
+// The embedded trialResult holds the diagnostics of the derivation. Its slots are set only
+// when the derivation failed, since a goal that leaves a requirement does not hold.
 type nfDecision struct {
-	errs      []SolverError
+	trialResult
 	committed []soltype.Type
 }
 
@@ -88,10 +91,10 @@ func (c *Context) constrainNF(sub, super soltype.Type, seen *seenPairs, mutCtx b
 			implied := c.constrainImplied(conj, disj, sub, super, seen, mutCtx)
 			out.errs = append(out.errs, implied.errs...)
 			out.committed = append(out.committed, implied.committed...)
-			if hasHardError(implied.errs) {
+			if !implied.fits() {
 				c.probe = p.parent
 				p.Discard()
-				return nfDecision{errs: out.errs}
+				return nfDecision{trialResult: trialResult{errs: out.errs, slots: implied.slots}}
 			}
 		}
 	}
@@ -177,7 +180,7 @@ func (c *Context) constrainImplied(
 
 	pairs := orderedPairs(subCands, superCands, topMeet)
 	if len(pairs) == 0 {
-		return nfDecision{errs: []SolverError{&CannotConstrainError{Sub: sub, Super: super}}}
+		return nfDecision{trialResult: trialResult{errs: []SolverError{&CannotConstrainError{Sub: sub, Super: super}}}}
 	}
 	order := make([]int, len(pairs))
 	for i := range order {
@@ -189,15 +192,15 @@ func (c *Context) constrainImplied(
 	// which the union does not ask for. Only lifetimes tell borrow members apart this way, so
 	// the pairs are trialled for one when two or more supers are borrows.
 	if winIdx, winErrs, ok := c.commitPairWithoutNewLifetime(pairs, seen, mutCtx); ok {
-		return nfDecision{errs: winErrs, committed: []soltype.Type{pairs[winIdx].super}}
+		return nfDecision{trialResult: trialResult{errs: winErrs}, committed: []soltype.Type{pairs[winIdx].super}}
 	}
-	committed, winIdx, winErrs, trialErrs := c.trialAndCommit(order, func(idx int) []SolverError {
+	committed, winIdx, winErrs, trials := c.trialAndCommit(order, func(idx int) []SolverError {
 		// A cloned seen keeps each pair's coinductive cache independent, so a failed
 		// pair's entries cannot short-circuit a later pair to success.
 		return c.constrain(pairs[idx].sub, pairs[idx].super, seen.Clone(), mutCtx)
 	})
 	if committed {
-		return nfDecision{errs: winErrs, committed: []soltype.Type{pairs[winIdx].super}}
+		return nfDecision{trialResult: trialResult{errs: winErrs}, committed: []soltype.Type{pairs[winIdx].super}}
 	}
 	// No single pair holds. An intersection of arrows can still be a subtype of an
 	// arrow through the arms taken together, which is what decideArrows weighs.
@@ -207,7 +210,7 @@ func (c *Context) constrainImplied(
 	// The last pair's diagnostics are the ones a caller that reports the
 	// decomposition surfaces; the union-super rule replaces them with one
 	// union-level diagnostic instead.
-	return nfDecision{errs: trialErrs[len(trialErrs)-1]}
+	return nfDecision{trialResult: trials[len(trials)-1]}
 }
 
 // maxDecomposedArms caps how many arrow atoms decideArrows weighs. It tries every
@@ -273,8 +276,13 @@ func (c *Context) decideArrows(subCands, superCands []soltype.Type, seen *seenPa
 // clears it. A function carries its own annotation context.
 func (c *Context) arrowLegsHold(arms []*soltype.FuncType, target *soltype.FuncType, seen *seenPairs) bool {
 	domain := target.Params[0].Type
+	queued := len(c.staticSlots)
+	fits := func(sub, super soltype.Type) bool {
+		errs := c.constrain(sub, super, seen.Clone(), false)
+		return !hasHardError(errs) && len(c.staticSlots) == queued
+	}
 	// Leg 1. Every input the target accepts is accepted by some arm.
-	if hasHardError(c.constrain(domain, joinDomains(arms, allArms(arms)), seen.Clone(), false)) {
+	if !fits(domain, joinDomains(arms, allArms(arms))) {
 		return false
 	}
 	// Leg 2, over every group of arms. A group is a bit set over arms, so counting
@@ -284,13 +292,13 @@ func (c *Context) arrowLegsHold(arms []*soltype.FuncType, target *soltype.FuncTy
 		// group itself. The check is speculative, so it runs under a discarding probe
 		// and records no bound.
 		outside := joinDomains(arms, allArms(arms)&^group)
-		if !hasHardError(c.trialUnderProbeSeen(domain, outside, seen.Clone())) {
+		if c.trialUnderProbeSeen(domain, outside, seen.Clone()).fits() {
 			continue
 		}
-		if hasHardError(c.constrain(meetCodomains(arms, group), target.Ret, seen.Clone(), false)) {
+		if !fits(meetCodomains(arms, group), target.Ret) {
 			return false
 		}
-		if hasHardError(c.constrain(meetRaises(arms, group), target.ThrowsOrNever(), seen.Clone(), false)) {
+		if !fits(meetRaises(arms, group), target.ThrowsOrNever()) {
 			return false
 		}
 	}
@@ -382,11 +390,12 @@ func (c *Context) commitPairWithoutNewLifetime(pairs []nfPair, seen *seenPairs, 
 		if _, ok := p.super.(*soltype.RefType); !ok {
 			continue
 		}
+		queued := len(c.staticSlots)
 		probe := newProbe(c, c.probe)
 		c.probe = probe
 		errs := c.constrain(p.sub, p.super, seen.Clone(), mutCtx)
 		c.probe = probe.parent
-		if !hasHardError(errs) && !probe.mutatedLtBounds() {
+		if !hasHardError(errs) && len(c.staticSlots) == queued && !probe.mutatedLtBounds() {
 			probe.Commit()
 			return i, errs, true
 		}

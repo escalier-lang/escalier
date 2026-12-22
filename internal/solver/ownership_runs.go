@@ -98,7 +98,7 @@ type retainedStore struct {
 	// fills it at `at`, as noteStoreWrites describes.
 	writes []liveness.VarID
 	// `keeps` marks a store that keeps its closures' borrows of the locals they capture for the
-	// rest of the program, as recordKeptCaptures decides. The dataflow pass keeps those loans
+	// rest of the program, as resolveStaticSlots decides. The dataflow pass keeps those loans
 	// from `at` on, as keepCaptureLoans describes, and checks each later use of the locals
 	// against them rather than against a call that may run the closures. `locals` lists the
 	// locals.
@@ -231,32 +231,34 @@ func (c *checker) noteBoundClosure(closure ast.Func) {
 	}
 }
 
-// keepsCaptures reports whether value is one whose closures' borrows a slot keeps for the rest of
-// the program, as recordKeptCaptures decides.
-func (c *checker) keepsCaptures(value ast.Expr) bool {
-	if c.fn == nil {
-		return false
+// newRetainedStore returns `store` with the place and the closures of its value filled in.
+func (c *checker) newRetainedStore(store retainedStore) *retainedStore {
+	s := &store
+	if p, ok := c.exprPlace(s.expr); ok && p.root > 0 {
+		s.place, s.named = p, true
 	}
-	_, found := c.fn.keptCaptures[value]
-	return found
+	s.closures = closuresIn(s.expr)
+	return s
 }
 
-// noteRetainedClosureStore adds `store` to the body's retained stores and returns it, with
-// the place and the closures of its value filled in. It returns nil when the body has no event
-// table.
+// noteRetainedClosureStore adds `store` to the body's retained stores and returns it, as
+// newRetainedStore fills it in. It returns nil when the body has no event table.
 func (c *checker) noteRetainedClosureStore(store retainedStore) *retainedStore {
 	t := c.eventTable()
 	if t == nil || t.cfg == nil {
 		return nil
 	}
-	s := &store
-	s.locals, s.keeps = c.fn.keptCaptures[s.expr]
-	if p, ok := c.exprPlace(s.expr); ok && p.root > 0 {
-		s.place, s.named = p, true
-	}
-	s.closures = closuresIn(s.expr)
+	s := c.newRetainedStore(store)
 	t.retained = append(t.retained, s)
 	return s
+}
+
+// keep marks s as a store that keeps its closures' borrows of `locals` for the rest of the
+// program. A second call adds its locals to those of the first.
+func (s *retainedStore) keep(locals borrowedLocals) {
+	s.static, s.keeps = true, true
+	s.locals.roots = append(s.locals.roots, locals.roots...)
+	s.locals.vars = append(s.locals.vars, locals.vars...)
 }
 
 // noteRetainedClosureArgs records each argument of the call `e` that fills a parameter `fn` keeps
@@ -292,12 +294,13 @@ func (c *checker) noteRetainedClosureArgs(e *ast.CallExpr, fn *soltype.FuncType,
 		// that holds no borrow, so keeping the argument keeps none of the caller's locals. A
 		// function's lifetime is the one written ahead of `fn`, such as `'a` in
 		// `handler: 'a fn () -> undefined`.
-		// A slot that keeps the closure for 'static keeps its borrows of the locals it
-		// captures, which recordKeptCaptures decided when the argument was checked. Such a slot
-		// may hold a function with no lifetime, which retentionLifetimes does not list.
-		_, keeps := c.fn.keptCaptures[arg]
+		//
+		// A parameter with a 'static slot can keep the argument's borrows of the locals it
+		// captures, which resolveStaticSlots decides later. Such a slot may hold a function with
+		// no lifetime, which retentionLifetimes does not list.
+		slots := c.staticSlotsOf(arg)
 		lts := retentionLifetimes(param.Type)
-		if len(lts) == 0 && !keeps {
+		if len(lts) == 0 && len(slots) == 0 {
 			continue
 		}
 
@@ -313,6 +316,12 @@ func (c *checker) noteRetainedClosureArgs(e *ast.CallExpr, fn *soltype.FuncType,
 			at:   ref,
 			call: e,
 		}
+		for _, slot := range slots {
+			slot.store = c.newRetainedStore(store)
+		}
+		if len(lts) == 0 {
+			continue
+		}
 
 		// Split the retention lifetimes. One that is `'static` or outlives `'static` keeps the
 		// closure for the rest of the program. A lifetime variable such as `'a` keeps it only
@@ -325,7 +334,6 @@ func (c *checker) noteRetainedClosureArgs(e *ast.CallExpr, fn *soltype.FuncType,
 				shared = append(shared, lv)
 			}
 		}
-		store.static = store.static || keeps
 
 		// Find what keeps a closure that is not kept for the rest of the program. In
 		// `subscribe(e, fn () { … })` with `subscribe<'a>(emitter: &'a mut Emitter, handler:

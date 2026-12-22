@@ -36,7 +36,7 @@ func (c *checker) checkTypeParamsProducible(node ast.Node, ft *soltype.FuncType,
 		fromSignature := tp.Var.LowerBounds[:min(signatureFloors[tp.Var], len(tp.Var.LowerBounds))]
 		admitted := func(b soltype.Type) bool {
 			for _, pre := range fromSignature {
-				if b == pre || !hasHardError(c.ctx.trialUnderProbe(b, pre)) {
+				if b == pre || c.ctx.trialUnderProbe(b, pre).fits() {
 					return true
 				}
 			}

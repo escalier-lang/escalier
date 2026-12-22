@@ -289,6 +289,7 @@ func (c *checker) fork(source ModuleSource, groupSource GroupSource, groups Pack
 	f.prov = c.prov.child()
 	f.varIDs = c.varIDs.Clone()
 	f.errs = slices.Clip(c.errs)
+	f.staticSlots = slices.Clip(c.staticSlots)
 	f.memberFuncNames = maps.Clone(c.memberFuncNames)
 	f.closureCaptureInfo = clipValues(c.closureCaptureInfo)
 	f.moduleCaptures = clipValues(c.moduleCaptures)
@@ -365,6 +366,7 @@ func (c *Context) fork() *Context {
 	f.typeArgParams = maps.Clone(c.typeArgParams)
 	f.readRaises = clipValues(c.readRaises)
 	f.pendingRigidLts = slices.Clip(c.pendingRigidLts)
+	f.staticSlots = slices.Clip(c.staticSlots)
 	f.packages = &PackageRegistry{packages: maps.Clone(c.packages.packages)}
 	f.ltProxyOrigin = maps.Clone(c.ltProxyOrigin)
 	f.methodLifetimes = maps.Clone(c.methodLifetimes)

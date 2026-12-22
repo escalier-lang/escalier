@@ -1,6 +1,8 @@
 package solver
 
 import (
+	"slices"
+
 	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
 )
@@ -280,31 +282,66 @@ func (p *Probe) Commit() {
 	p.cleanups = nil
 }
 
+// trialResult is what a speculative constraint run left behind. errs holds its diagnostics, and
+// slots the 'static-slot requirements it queued. A discarded probe takes the requirements off
+// Context.staticSlots, so a caller that reports the failed trial puts them back with requeue.
+type trialResult struct {
+	errs  []SolverError
+	slots []*staticSlotReq
+}
+
+// fits reports whether the trial held with nothing left to decide. A 'static-slot requirement
+// counts as a failure, since the trial cannot tell whether it will be met.
+func (r trialResult) fits() bool {
+	return !hasHardError(r.errs) && len(r.slots) == 0
+}
+
+// clean reports whether the trial fits and gave no warning.
+func (r trialResult) clean() bool {
+	return len(r.errs) == 0 && len(r.slots) == 0
+}
+
 // openProbe pushes a fresh probe as the active one and returns it. Pair every
 // openProbe with a closeProbe so ctx.probe never dangles.
 //
-// It also journals the checker's diagnostic list: errs is append-only, so a
-// snapshot of its length lets a discarded trial drop any diagnostics it
-// accumulated through c.constrain / c.report (a committed probe keeps them). This
+// It also journals the checker's diagnostic lists. errs and staticSlots are append-only,
+// so a snapshot of their lengths lets a discarded trial drop whatever it accumulated
+// through c.constrain / c.report (a committed probe keeps them). This
 // completes the "leaves no trace" guarantee alongside the bound + Info/Prov
 // journaling, so a speculative trial may safely route failures through the
 // error-accumulating walk, not only the error-returning Constrain.
 func (c *checker) openProbe() *Probe {
 	p := newProbe(c.ctx, c.ctx.probe)
 	c.ctx.probe = p
-	errsLen := len(c.errs)
-	p.onRollback(func() { c.errs = c.errs[:errsLen] })
+	mark := c.markDiagnostics()
+	p.onRollback(func() { c.dropDiagnosticsSince(mark) })
 	return p
 }
 
+// diagnosticMark holds the lengths of the checker's diagnostic lists at one moment, errs and
+// staticSlots. markDiagnostics takes one.
+type diagnosticMark struct{ errs, slots int }
+
+func (c *checker) markDiagnostics() diagnosticMark {
+	return diagnosticMark{errs: len(c.errs), slots: len(c.staticSlots)}
+}
+
+// dropDiagnosticsSince removes each diagnostic and each 'static-slot requirement recorded
+// since mark was taken.
+func (c *checker) dropDiagnosticsSince(mark diagnosticMark) {
+	c.errs = c.errs[:mark.errs]
+	// resolveStaticSlots empties the list, which leaves it shorter than mark when it ran since.
+	c.staticSlots = c.staticSlots[:min(mark.slots, len(c.staticSlots))]
+}
+
 // trialAndCommit tries each index in order, running its trial under a fresh child probe.
-// The first trial whose body reports no fatal error wins. Its bound mutations commit, and
+// The first trial that fits, with no fatal error and no 'static-slot requirement, wins. Its bound mutations commit, and
 // the method returns (true, winIdx, winErrs, nil), where winIdx is the winning member's
 // index and winErrs holds any warnings the winning trial produced. Every losing trial
 // rolls back, so it leaves no bound behind. A warning does not count as failure, so a
 // branch that succeeds while emitting one still wins. hasHardError draws that line.
 //
-// When no trial wins, the method returns false with winIdx -1 and each trial's errors in
+// When no trial wins, the method returns false with winIdx -1 and each trial's result in
 // trial order. The caller decides what to do with them. It can promote a shared failure or
 // report the last trial's diagnostics. The union-super rule, for example, promotes a
 // uniform BorrowEscapeError when every trial reports one.
@@ -314,36 +351,40 @@ func (c *checker) openProbe() *Probe {
 // layer's constrainImplied, which trials the candidate pairs a meet against a join leaves
 // to choose between. Each trial body owns its own coinductive seen clone, since only the caller
 // holds the constraint key.
-func (c *Context) trialAndCommit(order []int, trial func(idx int) []SolverError) (committed bool, winIdx int, winErrs []SolverError, trialErrs [][]SolverError) {
+func (c *Context) trialAndCommit(order []int, trial func(idx int) []SolverError) (committed bool, winIdx int, winErrs []SolverError, trials []trialResult) {
+	queued := len(c.staticSlots)
 	for _, idx := range order {
 		p := newProbe(c, c.probe)
 		c.probe = p
-		errs := trial(idx)
+		result := trialResult{errs: trial(idx)}
+		result.slots = slices.Clone(c.staticSlots[queued:])
 		c.probe = p.parent
-		if !hasHardError(errs) {
+		if result.fits() {
 			// Commit keeps the winning trial's bounds, and with them the goals it closed
 			// coinductive assumptions on, since the caller keeps that derivation.
 			p.Commit()
-			return true, idx, errs, nil
+			return true, idx, result.errs, nil
 		}
 		// Discard rolls the losing trial's bounds back and restores shallowestAssumed with them,
 		// so a rejected trial informs neither the caller's bounds nor its promotion check.
 		p.Discard()
-		trialErrs = append(trialErrs, errs)
+		trials = append(trials, result)
 	}
-	return false, -1, nil, trialErrs
+	return false, -1, nil, trials
 }
 
 // trialMutatesBounds trials sub <: super under a throwaway probe, reporting whether it succeeded
 // and whether it recorded a bound, so `5 <: T` gives (true, true) and `5 <: number` (true, false).
 func (c *Context) trialMutatesBounds(sub, super soltype.Type, seen *seenPairs, mutCtx bool) (ok, mutated bool) {
+	queued := len(c.staticSlots)
 	p := newProbe(c, c.probe)
 	c.probe = p
 	errs := c.constrain(sub, super, seen.Clone(), mutCtx)
+	ok = !hasHardError(errs) && len(c.staticSlots) == queued
 	mutated = p.mutatedBounds()
 	c.probe = p.parent
 	p.Discard()
-	return !hasHardError(errs), mutated
+	return ok, mutated
 }
 
 // trialBindsWatched trials sub <: super under a throwaway probe, reporting whether it succeeded
@@ -359,9 +400,11 @@ func (c *Context) trialBindsWatched(sub, super soltype.Type, watch []*soltype.Ty
 	for i, v := range watch {
 		widths[i] = len(v.LowerBounds) + len(v.UpperBounds)
 	}
+	queued := len(c.staticSlots)
 	p := newProbe(c, c.probe)
 	c.probe = p
 	errs := c.constrain(sub, super, newSeenPairs(), false)
+	ok = !hasHardError(errs) && len(c.staticSlots) == queued
 	for i, v := range watch {
 		if len(v.LowerBounds)+len(v.UpperBounds) != widths[i] {
 			bound = true
@@ -370,7 +413,7 @@ func (c *Context) trialBindsWatched(sub, super soltype.Type, watch []*soltype.Ty
 	}
 	c.probe = p.parent
 	p.Discard()
-	return !hasHardError(errs), bound
+	return ok, bound
 }
 
 // trialCaptures trials `sub <: super` under a throwaway probe and reports what each variable in vars
@@ -385,8 +428,9 @@ func (c *Context) trialBindsWatched(sub, super soltype.Type, watch []*soltype.Ty
 func (c *Context) trialCaptures(sub, super soltype.Type, vars []*soltype.TypeVarType, seen *seenPairs) ([]soltype.Type, bool) {
 	p := newProbe(c, c.probe)
 	c.probe = p
-	errs := withoutFuncLifetimeErrs(c.constrain(sub, super, seen, false))
-	ok := !hasHardError(errs)
+	// A function's lifetime does not decide a branch, so a 'static-slot requirement the trial
+	// queues does not fail it.
+	ok := !hasHardError(c.constrain(sub, super, seen, false))
 	var captured []soltype.Type
 	if ok {
 		captured = make([]soltype.Type, len(vars))
@@ -420,10 +464,10 @@ func capturedBound(v *soltype.TypeVarType) soltype.Type {
 }
 
 // trialUnderProbe trials `sub <: super` under a discard-only probe and returns
-// the trial's errors, leaving no bound behind; an empty result means it
-// succeeded. The seen-set starts fresh and the mut context at false, so the
+// the trial's errors and 'static-slot requirements, leaving no bound behind.
+// fits on the result says whether it succeeded. The seen-set starts fresh and the mut context at false, so the
 // trial is a self-contained covariant read check.
-func (c *Context) trialUnderProbe(sub, super soltype.Type) []SolverError {
+func (c *Context) trialUnderProbe(sub, super soltype.Type) trialResult {
 	return c.trialUnderProbeSeen(sub, super, newSeenPairs())
 }
 
@@ -432,8 +476,8 @@ func (c *Context) trialUnderProbe(sub, super soltype.Type) []SolverError {
 // same seen-set the enclosing constraint built up. A caller that discards the trial's failure must
 // pass a Clone instead. The probe rolls the trial's bounds back, so the verdicts the trial memoized
 // have to go with them.
-func (c *Context) trialUnderProbeSeen(sub, super soltype.Type, seen *seenPairs) []SolverError {
-	queued := len(c.pendingRigidLts)
+func (c *Context) trialUnderProbeSeen(sub, super soltype.Type, seen *seenPairs) trialResult {
+	queued, queuedSlots := len(c.pendingRigidLts), len(c.staticSlots)
 	p := newProbe(c, c.probe)
 	c.probe = p
 	errs := c.constrain(sub, super, seen, false)
@@ -452,8 +496,9 @@ func (c *Context) trialUnderProbeSeen(sub, super soltype.Type, seen *seenPairs) 
 			}
 		}
 	}
+	slots := slices.Clone(c.staticSlots[queuedSlots:])
 	p.Discard()
-	return errs
+	return trialResult{errs: errs, slots: slots}
 }
 
 // snapshotMapEntry registers, under the active probe (else a no-op), a closure
