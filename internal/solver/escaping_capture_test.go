@@ -598,6 +598,24 @@ func TestEscapingClosureCapture(t *testing.T) {
 				"12:6-12:13: this call may run the 'h' that 'reg' retains, which writes 'q' while it is borrowed as immutable",
 			},
 		},
+		// Nothing uses e after reg, so the store of the closure over q has ended by `see(&q)`. The
+		// `'static` slot keeps the closure over p for the program, so `see(&p)` still conflicts.
+		"ArgumentHoldingAStaticAndANamedClosureKeepsOnlyTheStaticStoreOnceTheHolderIsDead": {
+			src: `
+				declare class Emitter { n: number }
+				declare fn reg<'a>(e: &'a mut Emitter, h: {a: 'static fn () -> undefined, b: 'a fn () -> undefined}) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(em: &mut Emitter) -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					val e = &mut em
+					reg(e, {a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+				}
+			`,
+			want: []string{"10:10-10:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains"},
+		},
 		// The type of r is unknown when the closure over it is written, so sink cannot keep that
 		// closure, even beside one whose borrow it could keep.
 		"StoreOfAClosureOverAnUnsettledLocalRejected": {
