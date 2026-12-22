@@ -64,9 +64,11 @@ rejected:
 - Binding it to a `val mut` at module level. `val mut ys = xs` reports
   ``cannot move module-level value 'xs' into a `mut` binding, since the module
   keeps it. Borrow it with &xs``. Implemented.
-- Passing it to an owned parameter of an Escalier function. It reports
+- Passing it to an owned parameter. `fn f() { take(xs) }` is rejected.
+  Implemented, by PR #2521, which reports the move with the inside-a-function
+  message above. To do, PR #2215, for a message that names the parameter:
   `cannot move module-level value 'xs' into an owned parameter. Make the
-  parameter a borrow and pass &xs`. To do, PR #2215.
+  parameter a borrow and pass &xs`.
 - Moving it in another module-level initializer. `val ys = xs`, `Holder(xs)`,
   `take(xs)` and `{items: xs}` each hand `xs` to a second owner, and two such
   initializers can move the same value twice. To do, issue #2230 and issue #2231.
@@ -366,11 +368,11 @@ fn f() {
 ```
 
 On `main`, an owned package parameter takes its argument the same way an
-Escalier one does, so the call moves a local argument. PR #2215, which is
-open, rejects passing a module-level value to an owned Escalier parameter. It
-exempts package calls from that rejection, since a package parameter's
-ownership is a guess, and still checks a borrow the argument carries for
-escaping the caller's frame. Issue #2222 is done when the conversion applies
+Escalier one does. The call moves a local argument, and a module-level
+argument is rejected as 2.1 describes. PR #2215, which is open, exempts
+package calls from that rejection, since a package parameter's ownership is a
+guess, and still checks a borrow the argument carries for escaping the
+caller's frame. Issue #2222 is done when the conversion applies
 the rules above, package calls no longer need that exemption, and tests cover
 an immutable borrow, a mutable borrow and an owned parameter with the caller
 errors each one produces.
@@ -504,8 +506,9 @@ after regenerating, so snapshots and fixtures stay in sync.
 - Issue #2207: loading interop override files for `.d.ts` packages.
 - PR #2211: rejects moving a module-level value inside a function.
 - PR #2213: returns an npm readonly collection as a `'static` borrow.
-- PR #2215: rejects passing a module-level value to an owned parameter, and exempts
-  package calls.
+- PR #2215: names the parameter when a module-level value is passed to an owned
+  parameter, and exempts package calls.
+- PR #2521: reports module-level moves, including into an owned parameter.
 - Issue #2219: telling a fresh readonly return from a shared one.
 - PR #2220: borrows a readonly collection returned through a type alias.
 - Issue #2222: the ownership and mutability of `.d.ts` parameters.
