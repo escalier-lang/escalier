@@ -467,17 +467,29 @@ misjudges a standard-library function affects every Escalier program.
 
 ### 4.3 Shared values
 
-A property or a function that returns state the runtime holds is a `'static`
-borrow, marked by an overlay. An overlay is the override mechanism in
-`internal/dts_to_esc/overlay.go` that the generator already applies. To do,
-issue #2966. These are the cases:
+A `readonly` property of a standard-library interface whose type is a
+reference type is a `'static` borrow, since the runtime may hold the value and
+change it. These are examples:
 
-- `navigator.languages`, a readonly property the browser holds.
+- `navigator.languages`, an array the browser holds.
 - `node.childNodes`, a `NodeList` that changes as the document changes.
 - `document.styleSheets`, a `StyleSheetList` the document holds.
 
-These are properties rather than function returns, and their types are
-interfaces rather than readonly collections, so no type-based rule finds them.
+```esc
+val ts = ev.dataTransfer.types     // ts: &'static Array<string>
+ts.push("x")                        // rejected
+val mut mine = ts.slice()           // accepted: a fresh copy the caller owns
+```
+
+An overlay marks a property whose getter builds a fresh value on each read as
+owned. An overlay is the override mechanism in `internal/dts_to_esc/overlay.go`
+that the generator already applies. This follows 3.3, where a readonly return
+from an npm package is a borrow unless a signal shows it is fresh. To do,
+issue #2966.
+
+An owned value that the holder may not make mutable would also be safe, but
+Escalier lets an owner move an immutable value into a `val mut` binding, so it
+would need an exception to that rule. The borrow needs none.
 
 ### 4.4 Parameters
 
@@ -564,14 +576,7 @@ empty and top without changing inference, subtyping or the narrowing check.
 Kinds such as `throws` and locations such as `writes('a)`, named by lifetime,
 are the next steps if real code shows `pure` alone ending too much narrowing.
 
-## 6. Open questions
-
-- Whether a readonly property of a standard-library interface reads as a
-  `'static` borrow or as an owned value the holder cannot make mutable. 4.3
-  picks the borrow for the properties an overlay marks. The question is the
-  default for the rest.
-
-## 7. Related issues and pull requests
+## 6. Related issues and pull requests
 
 - Issue #2207: loading interop override files for `.d.ts` packages.
 - PR #2211: rejects moving a module-level value inside a function.
@@ -603,5 +608,5 @@ are the next steps if real code shows `pure` alone ending too much narrowing.
 - Issue #2573 and issue #2574: marking callbacks a callee keeps as `'static fn`.
 - Issue #2964: tie a `.d.ts` return of an array's element type to that array parameter.
 - Issue #2965: tie a `.d.ts` method that returns `this` to its receiver.
-- Issue #2966: mark standard-library values the runtime holds as `'static` borrows.
+- Issue #2966: read a standard-library `readonly` property as a `'static` borrow.
 - Issue #577 and issue #500: receiver mutability for `.d.ts` methods.
