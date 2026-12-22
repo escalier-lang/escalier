@@ -223,16 +223,23 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 // chain may follow upper bounds up from `from` and lower bounds down from `to` until the two
 // meet.
 func lifetimeFlowsInto(from, to *soltype.LifetimeVar) bool {
+	return anyLifetimeFlowsInto([]*soltype.LifetimeVar{from}, []*soltype.LifetimeVar{to})
+}
+
+// anyLifetimeFlowsInto reports whether data of some lifetime in `from` can reach a borrow of
+// some lifetime in `to`, as lifetimeFlowsInto decides for one pair. It walks the bounds once
+// for each slice, not once for each pair.
+func anyLifetimeFlowsInto(from, to []*soltype.LifetimeVar) bool {
 	above := reachedLifetimes(from, func(lv *soltype.LifetimeVar) []soltype.Lifetime { return lv.UpperBounds })
 	below := reachedLifetimes(to, func(lv *soltype.LifetimeVar) []soltype.Lifetime { return lv.LowerBounds })
 	return slices.ContainsFunc(above.ToSlice(), below.Contains)
 }
 
-// reachedLifetimes returns lv and every lifetime variable reached from it by following the
+// reachedLifetimes returns lvs and every lifetime variable reached from them by following the
 // bounds that `bounds` returns for each one.
-func reachedLifetimes(lv *soltype.LifetimeVar, bounds func(*soltype.LifetimeVar) []soltype.Lifetime) set.Set[*soltype.LifetimeVar] {
+func reachedLifetimes(lvs []*soltype.LifetimeVar, bounds func(*soltype.LifetimeVar) []soltype.Lifetime) set.Set[*soltype.LifetimeVar] {
 	seen := set.NewSet[*soltype.LifetimeVar]()
-	pending := []*soltype.LifetimeVar{lv}
+	pending := slices.Clone(lvs)
 	for len(pending) > 0 {
 		cur := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]

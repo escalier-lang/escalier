@@ -449,9 +449,7 @@ func typeMentionsLifetime(ctx *Context, t soltype.Type, lts []*soltype.LifetimeV
 	occ, _ := walkLtOcc(t, soltype.Positive)
 	found, _ := lifetimeVarsIn(ctx, t)
 	held := slices.AppendSeq(found, maps.Keys(occ))
-	return slices.ContainsFunc(lts, func(lv *soltype.LifetimeVar) bool {
-		return slices.ContainsFunc(held, func(to *soltype.LifetimeVar) bool { return lifetimeFlowsInto(lv, to) })
-	})
+	return anyLifetimeFlowsInto(lts, held)
 }
 
 // retentionLifetimes returns the retention lifetime of each function type in t, reached through

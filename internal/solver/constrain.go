@@ -3580,7 +3580,9 @@ func (c *Context) skolemizeParams(params []*soltype.TypeParam) *typeSubst {
 func (c *Context) instantiateFuncBinder(ft *soltype.FuncType, lvl int) *soltype.FuncType {
 	lts := c.freshLifetimeArgs(ft, lvl)
 	args := c.freshTypeArgs(ft, lvl, lts)
-	inst := substFuncBinder(ft, newTypeSubst(ft.TypeParams, args, ft.LifetimeParams, lts))
+	sub := newTypeSubst(ft.TypeParams, args, ft.LifetimeParams, lts)
+	c.freshUnwrittenLifetimes(ft, sub, lvl)
+	inst := substFuncBinder(ft, sub)
 	c.markTypeArgParams(inst, args)
 	return inst
 }
@@ -3722,9 +3724,7 @@ func (c *Context) freshLifetimeArgs(ft *soltype.FuncType, lvl int) []soltype.Lif
 	}
 	fresh := make([]*soltype.LifetimeVar, len(ft.LifetimeParams))
 	lts := make([]soltype.Lifetime, len(ft.LifetimeParams))
-	onBinder := set.NewSet[*soltype.LifetimeVar]()
 	for i, lp := range ft.LifetimeParams {
-		onBinder.Add(lp.Var)
 		fresh[i] = c.freshLifetime(lvl)
 		fresh[i].Join = lp.Var.Join
 		lts[i] = fresh[i]
@@ -3735,16 +3735,45 @@ func (c *Context) freshLifetimeArgs(ft *soltype.FuncType, lvl int) []soltype.Lif
 			fresh[i].UpperBounds = append(fresh[i].UpperBounds, sub.lifetime(b))
 		}
 	}
-	// A lifetime the signature leaves unwritten is not on the binder, so the substitution leaves
-	// it as it is. Its bound names the binder's variable, and is repeated here for the fresh one.
-	for i, lp := range ft.LifetimeParams {
+	return lts
+}
+
+// freshUnwrittenLifetimes mints a fresh lifetime at lvl for each lifetime in ft's signature that
+// the source leaves unwritten and that must outlive one of ft's lifetime parameters. It adds each to sub,
+// which already maps ft's lifetime parameters to the lifetimes of one instantiation. The fresh
+// lifetime must outlive the instantiation's lifetime for that parameter, and it must outlive
+// the lifetime it stands for, so whatever the body requires of that one still applies.
+//
+// For example `constructor(&mut self, key: fn () -> undefined) { self.key = key }` in
+// `class Keyed<'a>` gives `key` an unwritten lifetime 'b that must outlive 'a. Two calls of
+// the constructor in the component that infers it share 'b. Bounding 'b by both results would
+// make each instance hold the other's `key`.
+func (c *Context) freshUnwrittenLifetimes(ft *soltype.FuncType, sub *typeSubst, lvl int) {
+	onBinder := set.NewSet[*soltype.LifetimeVar]()
+	for _, lp := range ft.LifetimeParams {
+		onBinder.Add(lp.Var)
+	}
+	// An earlier call in the same component leaves its own argument's lifetime among the
+	// parameter's bounds, so only a lifetime the signature itself holds is copied.
+	inSignature, _ := walkLtOcc(ft, soltype.Positive)
+	for _, lp := range ft.LifetimeParams {
 		for _, lb := range lp.Var.LowerBounds {
-			if v, ok := lb.(*soltype.LifetimeVar); ok && !onBinder.Contains(v) {
-				c.constrainLt(v, fresh[i])
+			v, isVar := lb.(*soltype.LifetimeVar)
+			if !isVar || onBinder.Contains(v) {
+				continue
 			}
+			if _, occurs := inSignature[v]; !occurs {
+				continue
+			}
+			fresh, seen := sub.lifetimes[v]
+			if !seen {
+				fresh = c.freshLifetime(lvl)
+				sub.lifetimes[v] = fresh
+				c.constrainLt(fresh, v)
+			}
+			c.constrainLt(fresh, sub.lifetimes[lp.Var])
 		}
 	}
-	return lts
 }
 
 // substFuncBinder rebuilds ft with sub applied to its parameters and return and its own

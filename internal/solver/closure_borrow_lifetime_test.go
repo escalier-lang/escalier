@@ -397,3 +397,42 @@ fn go() {
 		})
 	}
 }
+
+// Two calls of a constructor in the component that infers it do not tie each instance to the
+// other call's argument. The constructor's parameter has an unwritten lifetime that must outlive
+// 'a, and each call takes its own copy.
+func TestConstructorCallsInOneComponentStayApart(t *testing.T) {
+	tests := []struct {
+		name string
+		sig  string
+		want []string
+	}{
+		{
+			name: "second argument with no written lifetime",
+			sig:  "pick<'c>(a: &'c {n: number}, b: &{n: number}) -> Box<'c>",
+		},
+		{
+			name: "second argument with an unrelated lifetime",
+			sig:  "pick<'c, 'd>(a: &'c {n: number}, b: &'d {n: number}) -> Box<'c>",
+		},
+		{
+			name: "first argument with an unrelated lifetime",
+			sig:  "pick<'c, 'd>(a: &'c {n: number}, b: &'d {n: number}) -> Box<'d>",
+			want: []string{"4:17-4:19: the body requires 'c to outlive 'd, but the signature does not declare it; add the bound 'c: 'd"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, errs := inferAgainstTreeWithSpans(t, `class Box<'a> {
+    r: &'a {n: number},
+    constructor(&mut self, r: &{n: number}) { self.r = r },
+    static `+tt.sig+` {
+        val x = Box(a)
+        val y = Box(b)
+        return x
+    },
+}`)
+			require.Equal(t, tt.want, errs)
+		})
+	}
+}
