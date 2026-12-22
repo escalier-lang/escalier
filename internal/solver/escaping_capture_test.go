@@ -556,6 +556,88 @@ func TestEscapingClosureCapture(t *testing.T) {
 				}
 			`,
 		},
+		// reg keeps both closures of the object, so it keeps the borrow each one holds.
+		"ArgumentHoldingTwoClosuresKeepsBothCaptures": {
+			src: `
+				declare fn reg(h: {a: 'static fn () -> undefined, b: 'static fn () -> undefined}) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go() -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					reg({a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+				}
+			`,
+			want: []string{
+				"8:10-8:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains",
+				"9:10-9:12: cannot borrow 'q' as immutable while 'q.x' is borrowed as mutable by the 'h' that 'reg' retains",
+			},
+		},
+		// reg keeps the closure over p for the program and the closure over q for as long as e is
+		// live. Keeping the borrow of p leaves the store of the other closure in place, so a call
+		// that uses e may still write q.
+		"ArgumentHoldingAStaticAndANamedClosureKeepsBothStores": {
+			src: `
+				declare class Emitter { n: number }
+				declare fn reg<'a>(e: &'a mut Emitter, h: {a: 'static fn () -> undefined, b: 'a fn () -> undefined}) -> undefined
+				declare fn emit(e: &mut Emitter) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(em: &mut Emitter) -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					val e = &mut em
+					reg(e, {a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+					emit(e)
+				}
+			`,
+			want: []string{
+				"11:10-11:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains",
+				"12:6-12:13: this call may run the 'h' that 'reg' retains, which writes 'q' while it is borrowed as immutable",
+			},
+		},
+		// Nothing uses e after reg, so the store of the closure over q has ended by `see(&q)`. The
+		// `'static` slot keeps the closure over p for the program, so `see(&p)` still conflicts.
+		"ArgumentHoldingAStaticAndANamedClosureKeepsOnlyTheStaticStoreOnceTheHolderIsDead": {
+			src: `
+				declare class Emitter { n: number }
+				declare fn reg<'a>(e: &'a mut Emitter, h: {a: 'static fn () -> undefined, b: 'a fn () -> undefined}) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(em: &mut Emitter) -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					val e = &mut em
+					reg(e, {a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+				}
+			`,
+			want: []string{"10:10-10:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains"},
+		},
+		// The type of r is unknown when the closure over it is written, so sink cannot keep that
+		// closure, even beside one whose borrow it could keep.
+		// TODO(#2969): pin r with lifetime `'static` and accept the store.
+		"StoreOfAClosureOverAnUnsettledLocalRejected": {
+			src: `
+				var sink: 'static fn () -> undefined = fn () {}
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(c: boolean) -> undefined {
+					val p = {x: 1}
+					val r = make()
+					val a = fn () { see(&p) }
+					val b = fn () { r }
+					val f = if c { a } else { b }
+					sink = f
+				}
+				fn make() {
+					if false { go(true) }
+					return {x: 1}
+				}
+			`,
+			want: []string{"10:13-10:14: `f` borrows `r`, but `sink` keeps it for 'static; pass a function that borrows nothing, or declare `r` at module level"},
+		},
 		// Two closures that only read p each keep an immutable borrow of it.
 		"TwoGlobalClosuresReadingOneLocalOk": {
 			src: `

@@ -159,15 +159,17 @@ func (c *checker) inferScriptIn(scope *Scope, script *ast.Script) (*Scope, *Info
 	// Every call and annotated binding in the component has constrained the closures that
 	// flow into it, so a closure parameter has every bound a context gives it.
 	c.checkParamTypes(0)
+	c.resolveStaticSlots()
 	c.checkRigidLifetimes()
 	c.checkCallOnlyParams()
-	c.settleTentativeFuncEscapes()
 	// The script's top level is the outermost body, so every read off an inferred receiver
 	// it or its functions made is decided here.
 	c.pendingRecvReads = append(c.pendingRecvReads, c.fn.inferredRecvReads...)
 	c.checkPendingRecvReads()
 	c.pendingMutations = append(c.pendingMutations, c.fn.unsettledMutations...)
 	c.checkPendingMutations()
+	// The two checks above can constrain a function into a 'static slot too.
+	c.resolveStaticSlots()
 	// Every flow is settled and every body is walked, so the dataflow pass can read the
 	// events of the script's bodies.
 	c.runOwnershipDataflow()

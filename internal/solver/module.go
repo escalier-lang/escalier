@@ -308,6 +308,9 @@ func (c *checker) inferDepGraph(scope *Scope, lvl int, module *ast.Module, g *de
 		}
 		return true
 	})
+	// The checks above can constrain a function into a 'static slot after its component's own
+	// requirements were resolved.
+	c.resolveStaticSlots()
 	// Every flow is settled and every body is walked, so the dataflow pass can read the
 	// events of this module's bodies.
 	c.runOwnershipDataflow()
@@ -1000,12 +1003,13 @@ func (c *checker) inferComponent(
 	// The same holds for a value mutated through an immutable binding before its type was
 	// known.
 	c.checkPendingMutations()
+	// Every capture's type has settled, so whether a closure holds a borrow is known.
+	c.resolveStaticSlots()
 	// Every subtype check in the component has recorded what its sub required of a super
 	// signature's quantified lifetimes, so a requirement the signature's caller cannot be
 	// held to is reported now.
 	c.checkRigidLifetimes()
 	c.checkCallOnlyParams()
-	c.settleTentativeFuncEscapes()
 
 	// Phase 3: rebind each value name to its coalesced monomorphic type. A binding
 	// whose declarations all failed to produce a definition (missing initializer,
@@ -1393,13 +1397,13 @@ func (c *checker) bindFromSignatures(
 		// else, since the signature is otherwise concrete.
 		//
 		// A commit does not run the rollback openProbe registers to truncate the
-		// diagnostics, which is why errsLen is taken here.
+		// diagnostics, which is why mark is taken here.
 		p := c.openProbe()
-		errsLen := len(c.errs)
+		mark := c.markDiagnostics()
 		sig := c.inferFunc(c.lookupScope(scope, fd), lvl, fd.FuncSig, nil, fd, true, false)
 		c.closeProbe(p, true)
 		if !reported {
-			c.errs = c.errs[:errsLen]
+			c.dropDiagnosticsSince(mark)
 		}
 		b.arms[i] = overloadArm{decl: fd, t: sig}
 		schemes[i] = monoScheme(sig)

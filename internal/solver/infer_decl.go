@@ -290,7 +290,7 @@ func (c *checker) constrainInitAgainstAnnotation(init ast.Expr, initT, annT solt
 	// probe so the skolem bounds it records leave no trace, and the pristine annT is adopted
 	// as the binding type so it renders `fn <T>(x: T) -> T` rather than leaking its vars.
 	if funcTypeParamVars(annT).Len() > 0 {
-		c.blameConstraintErrors(init, c.ctx.trialUnderProbe(initT, c.skolemizeGenericAnn(annT)))
+		c.blameConstraintErrors(init, c.ctx.requeue(c.ctx.trialUnderProbe(initT, c.skolemizeGenericAnn(annT))))
 		return annT
 	}
 	c.constrain(init, c.implicitMutBorrow(init, initT, annT), checkTarget(annT, missing))
@@ -416,7 +416,7 @@ func (c *checker) collectReadonlyIntoWritable(
 	// the trial finds is dropped.
 	sub := &soltype.RefType{Mut: true, Lt: soltype.Static, Inner: inner}
 	super := &soltype.RefType{Mut: true, Lt: soltype.Static, Inner: target}
-	for _, e := range c.ctx.trialUnderProbe(sub, super) {
+	for _, e := range c.ctx.trialUnderProbe(sub, super).errs {
 		ro, ok := e.(*ReadonlyFieldSubtypeError)
 		if !ok || fields.Contains(ro.Field) {
 			continue

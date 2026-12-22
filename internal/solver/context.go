@@ -66,6 +66,11 @@ type Context struct {
 	// appends, and an entry is rolled back with the probe that recorded it.
 	pendingRigidLts []*rigidLtCheck
 
+	// staticSlots holds the 'static-slot requirements queued since the checker last took them.
+	// requireStaticSlot appends, blameConstraintErrors takes them, and an entry is rolled back
+	// with the probe that recorded it.
+	staticSlots []*staticSlotReq
+
 	// packages holds the surface of every package this run has loaded. A run
 	// shares one registry, so two modules importing the same package read the
 	// same declarations. It is nil on a Context built outside newChecker.

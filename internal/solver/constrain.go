@@ -1377,7 +1377,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		_, subIsVar := sub.(*soltype.TypeVarType)
 		_, superIsVar := super.(*soltype.TypeVarType)
 		if !subIsVar && !superIsVar {
-			return c.constrainNF(sub, super, seen, mutCtx).errs
+			return c.requeue(c.constrainNF(sub, super, seen, mutCtx).trialResult)
 		}
 	}
 
@@ -1392,7 +1392,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	if supU, ok := super.(*soltype.UnionType); ok {
 		if _, subIsVar := sub.(*soltype.TypeVarType); !subIsVar && len(supU.Types) > 0 {
 			decision := c.constrainNF(sub, super, seen, mutCtx)
-			if !hasHardError(decision.errs) {
+			if decision.fits() {
 				// The decision carries any warning a nested trial emitted. Propagate it so a
 				// nested ambiguous union is not silently swallowed.
 				diags := decision.errs
@@ -1424,7 +1424,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// as a whole. `T <: number | string` holds for `T: number | string`, although
 			// `T` is neither a `number` nor a `string`.
 			if sk, ok := sub.(*soltype.SkolemType); ok && sk.Upper != nil {
-				if !hasHardError(c.trialUnderProbeSeen(sk.Upper, super, seen.Clone())) {
+				if c.trialUnderProbeSeen(sk.Upper, super, seen.Clone()).fits() {
 					return c.constrain(sk.Upper, super, seen, mutCtx)
 				}
 			}
@@ -1433,20 +1433,20 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// a BorrowEscapeError when sub's peeled inner still satisfies the union; else
 			// emit the generic error.
 			if ref, ok := sub.(*soltype.RefType); ok && ref.Lt != nil {
-				if !hasHardError(c.trialUnderProbe(ref.Inner, super)) {
+				if c.trialUnderProbe(ref.Inner, super).fits() {
 					return []SolverError{&BorrowEscapeError{Sub: ref, Super: super}}
 				}
 			}
 			// A function that fits a member except for its lifetime fails only on the
-			// lifetime, so it is checked against the union as if it held no borrow and
-			// reported as kept for 'static, the way a lone 'static slot reports it.
+			// lifetime. It is checked against the union as if it held no borrow, and the
+			// member requires it to fit a 'static slot, the way a lone 'static slot does.
 			if ft, ok := sub.(*soltype.FuncType); ok && !isStaticFuncLt(ft.Lt) {
 				freed := *ft
 				freed.Lt = nil
 				if member := c.staticFuncMember(&freed, supU); member != nil {
 					errs := c.constrain(&freed, super, seen, mutCtx)
-					c.constrainLt(ft.Lt, soltype.Static)
-					return append(errs, &FuncKeptForStaticError{Sub: ft, Super: member})
+					c.requireStaticSlot(ft, member)
+					return errs
 				}
 			}
 			return []SolverError{&CannotConstrainError{Sub: sub, Super: super}}
@@ -1462,7 +1462,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	// bound. A variable sub records the skolem as a bound in the variable arm below.
 	if sup, ok := super.(*soltype.SkolemType); ok && sup.Lower != nil {
 		if _, subIsVar := sub.(*soltype.TypeVarType); !subIsVar {
-			if !hasHardError(c.trialUnderProbeSeen(sub, sup.Lower, seen.Clone())) {
+			if c.trialUnderProbeSeen(sub, sup.Lower, seen.Clone()).fits() {
 				return c.constrain(sub, sup.Lower, seen, mutCtx)
 			}
 		}
@@ -1546,16 +1546,13 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			//
 			// A 'static destination, written `'static fn` or a `fn` with no lifetime outside a
 			// signature or a body, holds only a function that borrows nothing shorter than the
-			// program. A source that may hold such a borrow is reported there, the way a borrow
-			// escapes into an owned slot. The source's lifetime is still bounded by 'static, so
-			// a call-only parameter or a signature's lifetime reaching the slot is reported by
-			// its own check.
-			var funcErrs []SolverError
+			// program. Whether a source with any other lifetime holds such a borrow depends on
+			// what the checker knows about its closures, so the pair is queued as a requirement
+			// for resolveStaticSlots to decide.
 			switch {
 			case isStaticFuncLt(sub.Lt):
 			case isStaticFuncLt(sup.Lt):
-				c.constrainLt(sub.Lt, soltype.Static)
-				funcErrs = append(funcErrs, &FuncKeptForStaticError{Sub: sub, Super: sup})
+				c.requireStaticSlot(sub, sup)
 			default:
 				c.constrainLt(sub.Lt, sup.Lt)
 			}
@@ -1577,7 +1574,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 					absorbAt, absorbElem = k, elem
 				}
 			}
-			errs := funcErrs
+			var errs []SolverError
 			if absorbAt >= 0 {
 				if absorbElem != nil {
 					for _, p := range subX.Params[absorbAt:] {
@@ -2114,8 +2111,8 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			if sub.Lt != nil {
 				// Emit BorrowEscapeError only when the peeled inner satisfies super, so
 				// being a borrow is the only blocker; otherwise surface the inner's mismatch.
-				if innerErrs := c.trialUnderProbe(sub.Inner, super); hasHardError(innerErrs) {
-					return innerErrs
+				if inner := c.trialUnderProbe(sub.Inner, super); !inner.fits() {
+					return c.requeue(inner)
 				}
 				return []SolverError{&BorrowEscapeError{Sub: sub, Super: super}}
 			}
@@ -2263,7 +2260,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		if _, superIsVar := super.(*soltype.TypeVarType); !superIsVar && len(sub.Types) > 0 {
 			// The decision carries any warning a nested trial emitted, and on failure the
 			// diagnostics of the last atom pair it tried.
-			return c.constrainNF(sub, super, seen, mutCtx).errs
+			return c.requeue(c.constrainNF(sub, super, seen, mutCtx).trialResult)
 		}
 	}
 
@@ -2340,8 +2337,8 @@ func (c *Context) constrainBorrowIntoRigid(ref *soltype.RefType, super soltype.T
 	case !ref.Mut && c.rigidReadVars.Contains(inner):
 		return c.constrain(inner, super, seen, false), true
 	case inner.Rigid != nil:
-		if innerErrs := c.trialUnderProbe(inner, super); hasHardError(innerErrs) {
-			return innerErrs, true
+		if trial := c.trialUnderProbe(inner, super); !trial.fits() {
+			return c.requeue(trial), true
 		}
 		return []SolverError{&BorrowEscapeError{Sub: ref, Super: super}}, true
 	}
@@ -2421,6 +2418,7 @@ func (c *Context) constrainRigidParamIntoVar(v, superVar *soltype.TypeVarType, s
 		return c.constrain(v, c.extrude(superVar, soltype.Negative, v.Level, map[extrudeKey]*soltype.TypeVarType{}), seen, mutCtx)
 	}
 	c.addLowerBound(superVar, v)
+	queued := len(c.staticSlots)
 	var errs []SolverError
 	for _, ub := range superVar.UpperBounds {
 		errs = append(errs, c.constrain(v, ub, seen, false)...)
@@ -2429,7 +2427,7 @@ func (c *Context) constrainRigidParamIntoVar(v, superVar *soltype.TypeVarType, s
 		errs = append(errs, c.readThroughLowerBound(r, superVar, v, seen)...)
 	}
 	errs = c.breadcrumbUnionCommit(errs, superVar)
-	if hasHardError(errs) {
+	if hasHardError(errs) || len(c.staticSlots) > queued {
 		return errs
 	}
 	c.addUpperBound(v, superVar)
@@ -2915,7 +2913,7 @@ func (c *Context) partOfCommitted(m, committed soltype.Type) bool {
 	if _, isVar := m.(*soltype.TypeVarType); isVar {
 		return false
 	}
-	return !hasHardError(c.trialUnderProbe(m, committed))
+	return c.trialUnderProbe(m, committed).fits()
 }
 
 // writtenMember returns the member of u the decision committed to, and reports whether the
@@ -4077,7 +4075,7 @@ func (e *extruder) extrudeLifetime(lt soltype.Lifetime, pol soltype.Polarity) so
 // 'static and that freed fits, or nil when no member is. freed is a function with no lifetime.
 func (c *Context) staticFuncMember(freed *soltype.FuncType, u *soltype.UnionType) *soltype.FuncType {
 	for _, member := range u.Types {
-		if ft, ok := member.(*soltype.FuncType); ok && isStaticFuncLt(ft.Lt) && !hasHardError(c.trialUnderProbe(freed, ft)) {
+		if ft, ok := member.(*soltype.FuncType); ok && isStaticFuncLt(ft.Lt) && c.trialUnderProbe(freed, ft).fits() {
 			return ft
 		}
 	}

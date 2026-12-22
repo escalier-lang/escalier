@@ -1500,8 +1500,9 @@ func (c *checker) joinBorrows(node ast.Node, lvl int, types []soltype.Type) (sol
 	// Pin each shared field invariant across the inputs under a probe. A mut object's
 	// fields are read AND written through the single carrier, so it is sound only when
 	// they agree. Committing on success and discarding on failure lets the union path
-	// leave no trace.
-	errsBefore := len(c.errs)
+	// leave no trace. A 'static-slot requirement counts as a failure, since it is decided only
+	// after the join.
+	before := c.markDiagnostics()
 	p := c.openProbe()
 	for _, e := range objs[0].Elems {
 		name := soltype.AsProperty(e).Name
@@ -1512,7 +1513,7 @@ func (c *checker) joinBorrows(node ast.Node, lvl int, types []soltype.Type) (sol
 			c.constrain(node, other.Type, first.Type)
 		}
 	}
-	reconciled := len(c.errs) == errsBefore
+	reconciled := c.markDiagnostics() == before
 	c.closeProbe(p, reconciled)
 	if !reconciled {
 		// The fields conflict. Discarding the probe rolled back the failed pin and
@@ -3047,9 +3048,7 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 			// Anything can call a closure in a module-level binding from here on, so each
 			// later call may run it.
 			if c.fn != nil && hasEventRef {
-				// A value whose closures' borrows the slot keeps got its store when the
-				// assignment was checked.
-				if _, ok := c.fn.stmtToRef[assignStmt]; ok && !c.keepsCaptures(e.Right) {
+				if _, ok := c.fn.stmtToRef[assignStmt]; ok {
 					c.noteRetainedClosureStore(retainedStore{via: closureVia(target.Name), expr: e.Right, at: eventRef, static: true})
 				}
 			}
@@ -3373,7 +3372,7 @@ func (c *checker) inferUnionFieldWrite(e *ast.BinaryExpr, object ast.Expr, name 
 	default:
 		rejected := -1
 		for i, field := range uw.fields {
-			if hasHardError(c.ctx.trialUnderProbe(source, field)) {
+			if !c.ctx.trialUnderProbe(source, field).fits() {
 				rejected = i
 				break
 			}
@@ -4881,7 +4880,7 @@ func (c *checker) typeParamAccess(access *soltype.IndexType) bool {
 			return false
 		}
 	}
-	return len(c.ctx.trialUnderProbe(access.Index, &soltype.KeyofType{Operand: access.Target})) == 0
+	return c.ctx.trialUnderProbe(access.Index, &soltype.KeyofType{Operand: access.Target}).clean()
 }
 
 // indexAccess builds the indexed access `Recv[Kt]` an index expression reads or
@@ -5721,7 +5720,7 @@ func (c *checker) admitsPartOf(scrutinee, ann soltype.Type) bool {
 // test of a narrowing annotation answers. The trial runs under its own probe and returns its
 // failures rather than reporting them, so a false answer leaves nothing behind.
 func (c *checker) typeAdmits(ann, t soltype.Type) bool {
-	return !hasHardError(c.ctx.trialUnderProbe(t, ann))
+	return c.ctx.trialUnderProbe(t, ann).fits()
 }
 
 // inferValElse types a `val pat = init else { … }` binding off the UCS normalized form.
@@ -6323,7 +6322,13 @@ func (c *checker) rethrowUnhandled(scope *Scope, lvl int, e *ast.TryCatchExpr, c
 	// in favour of one UnhandledRethrowError blamed here. A member's Prov entry is the
 	// `throw` that produced it inside the block, and blaming that `throw` would be wrong:
 	// the `try` caught it. What fails is the re-raise, which happens at this node.
-	if errs := c.ctx.Constrain(rethrown, enclosing); len(errs) > 0 {
+	// Its 'static-slot requirements are dropped with them, and one of those fails the re-raise
+	// as an error does.
+	queued := len(c.ctx.staticSlots)
+	errs := c.ctx.Constrain(rethrown, enclosing)
+	fails := len(errs) > 0 || len(c.ctx.staticSlots) > queued
+	c.ctx.staticSlots = c.ctx.staticSlots[:queued]
+	if fails {
 		c.report(&UnhandledRethrowError{Try: e, Rethrown: rethrown, Sink: enclosing})
 	}
 	c.markRaised()

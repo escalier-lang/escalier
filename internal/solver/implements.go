@@ -436,7 +436,7 @@ func astReceiverForm(recv *ast.MethodReceiver) receiverForm {
 // fits reports whether sub is a subtype of super with the class's type parameters held
 // rigid. The trial rolls its bounds back, so the comparison records nothing on either type.
 func (ic implementsComparison) fits(sub, super soltype.Type) bool {
-	return !hasHardError(ic.c.ctx.trialUnderProbe(ic.rigid.apply(sub), ic.rigid.apply(super)))
+	return ic.c.ctx.trialUnderProbe(ic.rigid.apply(sub), ic.rigid.apply(super)).fits()
 }
 
 func (ic implementsComparison) mismatch(member, reason string) SolverError {

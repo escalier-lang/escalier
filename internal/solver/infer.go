@@ -147,8 +147,8 @@ type checker struct {
 	signatureLts map[*soltype.LifetimeVar]string
 	// keeperOf maps each argument of a call to the call, the value of each assignment to the
 	// assignment, and the initializer of each annotated declaration to the declaration.
-	// inferCallArgs, inferAssign, and inferVarDeclInit fill it, funcKeptNames reads it to name
-	// what keeps a value checked with the value as the site, and settleTentativeFuncEscapes
+	// inferCallArgs, inferAssign, and inferVarDeclInit fill it, keptValue reads it to find
+	// what keeps a value checked with the value as the site, and resolveStaticSlots
 	// clears it once the component has solved.
 	keeperOf map[ast.Expr]ast.Node
 	// closureBorrows maps the lifetime of each closure that holds a borrow to the capture
@@ -157,11 +157,11 @@ type checker struct {
 	// tentativeClosures maps the lifetime of each closure that holds a borrow only if a
 	// captured binding's type settles to something other than a value type, to the type
 	// variables of those bindings. setClosureRetention fills it, and
-	// settleTentativeFuncEscapes reads it.
+	// resolveStaticSlots reads it.
 	tentativeClosures map[*soltype.LifetimeVar][]*soltype.TypeVarType
-	// heldFuncEscapes holds each FuncKeptForStaticError sortFuncKeptForStatic kept back, for
-	// settleTentativeFuncEscapes to decide.
-	heldFuncEscapes []heldFuncEscape
+	// staticSlots holds each 'static-slot requirement the bodies walked so far recorded, with
+	// its site. takeStaticSlots appends, and resolveStaticSlots decides them.
+	staticSlots []*staticSlotReq
 	// deferredBodies holds, for each `async` or `gen` body being walked, the phrase
 	// deferredBody returns for it, outermost first.
 	deferredBodies []string
@@ -564,10 +564,6 @@ type funcCtx struct {
 	// every borrow is of a local of this body. setClosureRetention fills it, and
 	// ownReturnedClosures reads it.
 	frameClosures set.Set[*soltype.LifetimeVar]
-	// keptCaptures maps each value a slot keeps for 'static by keeping its closures' borrows to
-	// the locals those closures borrow. recordKeptCaptures fills it, and noteRetainedClosureStore
-	// and noteRetainedClosureArgs read it.
-	keptCaptures map[ast.Expr]borrowedLocals
 	// bodyLtMark is the lifetime counter when the walk of this body began, after its
 	// parameters and return annotation resolved. A lifetime minted from it on belongs to the
 	// body. isFrameLifetime reads it.
@@ -818,9 +814,9 @@ const (
 // rejects `throws` with type mismatches alone, it reports one UndeclaredRaiseError in place
 // of them. Any other error the constraint reports is blamed at `site` as it stands.
 func (c *checker) raiseInto(lvl int, site ast.Node, what string, throws soltype.Type) {
-	queued := len(c.ctx.pendingRigidLts)
+	queued, queuedSlots := len(c.ctx.pendingRigidLts), len(c.ctx.staticSlots)
 	errs := c.ctx.Constrain(throws, c.throwsSink(lvl))
-	if c.fn == nil || !hasHardError(errs) || !onlyMismatches(errs) {
+	if c.fn == nil || !hasHardError(errs) || !onlyMismatches(errs) || len(c.ctx.staticSlots) > queuedSlots {
 		c.blameConstraintErrors(site, errs)
 		c.siteRigidLifetimeChecks(site, queued)
 		return
@@ -1064,7 +1060,10 @@ func (c *checker) markLifetimes(n ast.Node) {
 // Span()/Related() then resolve per-operand blame through Prov on demand.
 //
 // An error with the same span and message as one already accumulated from errs is dropped.
+//
+// It also takes each 'static-slot requirement the run queued, with n as its site.
 func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
+	c.takeStaticSlots(n)
 	// One constraint can fail the same way along two paths. Given `fn f<A: string>` and
 	// `fn g<U: string>(u: U) { return f(u) }`, the call `g(5)` checks `5` against U's
 	// declared `string` and again against `f`'s `A`, which the body linked U to and
@@ -1120,11 +1119,6 @@ func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
 			err.prov, err.site = c.prov, n
 		case *BorrowEscapeError:
 			err.prov, err.site = c.prov, n
-		case *FuncKeptForStaticError:
-			err.prov, err.site = c.prov, n
-			if !c.sortFuncKeptForStatic(err) {
-				continue
-			}
 		case *ClassIntoExactObjectError:
 			err.prov, err.site = c.prov, n
 		case *StructuralIntoClassError:

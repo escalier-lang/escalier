@@ -99,8 +99,8 @@ func (c *checker) recordClosureCaptures(scope *Scope, closure ast.Func) {
 //
 // A `val` binding whose type is still a type variable, such as an unannotated parameter, may
 // turn out to hold a value type or an object. The closure takes a lifetime for it, and the
-// lifetime joins tentativeClosures with the variables still undecided, for
-// settleTentativeFuncEscapes to read once they settle.
+// lifetime joins tentativeClosures with the variables still undecided, for resolveStaticSlots to
+// read once they settle.
 //
 // When each borrow the closure holds is of a local of the body it is written in, the lifetime
 // joins that body's frameClosures, for ownReturnedClosures to read.
@@ -546,109 +546,252 @@ func (c *checker) funcMovesCaptures(decl ast.Node) bool {
 	return ok && len(c.capturesMovedBy[fn]) > 0
 }
 
-// sortFuncKeptForStatic decides err, a FuncKeptForStaticError whose prov and site are set, by
-// reading where the lifetime of its source comes from, as funcLtSources finds:
+// staticSlotReq requires a function type to fit a slot that keeps it for 'static, such as a
+// `'static fn` parameter or a module-level binding annotated `fn () -> undefined`. sub is the
+// source, whose lifetime is not 'static, and super is the slot's type. The function fits when it
+// holds no borrow, or when each borrow it holds can be kept for the rest of the program.
+//
+// requireStaticSlot fills sub and super. takeStaticSlots fills the rest from the constraint site:
+//
+//   - site is the node the constraint was checked at.
+//   - fn is the body the site is in, and nil outside one.
+//   - value and keeper are what keptValue returns.
+//   - store is the store to note in fn's event table when the slot keeps the source's borrows
+//     and the table holds no store of value yet. It is nil for a call argument until
+//     noteRetainedClosureArgs sets it.
+type staticSlotReq struct {
+	sub, super *soltype.FuncType
+
+	site   ast.Node
+	fn     *funcCtx
+	value  ast.Expr
+	keeper ast.Node
+	store  *retainedStore
+}
+
+// requireStaticSlot queues the requirement that sub fits the 'static slot super and bounds sub's
+// lifetime by 'static, so a call-only parameter or a signature's lifetime that reaches the slot
+// is reported by its own check. The entry rolls back with the active probe.
+func (c *Context) requireStaticSlot(sub, super *soltype.FuncType) {
+	c.constrainLt(sub.Lt, soltype.Static)
+	c.queueStaticSlots(&staticSlotReq{sub: sub, super: super})
+}
+
+// queueStaticSlots appends reqs to staticSlots. They roll back with the active probe.
+func (c *Context) queueStaticSlots(reqs ...*staticSlotReq) {
+	if c.probe != nil && len(reqs) > 0 {
+		queueLen := len(c.staticSlots)
+		// The checker may have taken the queue since, which leaves it shorter.
+		c.probe.onRollback(func() { c.staticSlots = c.staticSlots[:min(queueLen, len(c.staticSlots))] })
+	}
+	c.staticSlots = append(c.staticSlots, reqs...)
+}
+
+// requeue puts the requirements of a discarded trial back on staticSlots and returns the trial's
+// errors, for a caller that reports the trial's outcome as its own.
+func (c *Context) requeue(r trialResult) []SolverError {
+	c.queueStaticSlots(r.slots...)
+	return r.errs
+}
+
+// takeStaticSlots moves each requirement the engine queued to the checker's staticSlots, with
+// the constraint node n as its site.
+func (c *checker) takeStaticSlots(n ast.Node) {
+	reqs := c.ctx.staticSlots
+	c.ctx.staticSlots = nil
+	for _, req := range reqs {
+		req.site, req.fn = n, c.fn
+		req.value, req.keeper = c.keptValue(req)
+		// noteRetainedClosureArgs builds the store of a call argument. An assignment or a
+		// declaration gets its store here, since a slot it fills keeps the closure from then on.
+		if via := slotVia(req.keeper); via != "" {
+			if at, ok := c.eventStmtRef(); ok {
+				req.store = c.newRetainedStore(retainedStore{via: via, expr: req.value, at: at})
+			}
+		}
+		c.staticSlots = append(c.staticSlots, req)
+	}
+}
+
+// slotVia returns the phrase a diagnostic names a closure by that keeper, an assignment or a
+// declaration, stores in a slot. It returns "" for any other node.
+func slotVia(keeper ast.Node) string {
+	switch keeper := keeper.(type) {
+	case *ast.BinaryExpr:
+		if text := placeText(keeper.Left); text != "" {
+			return closureVia(strings.Trim(text, "`"))
+		}
+		return "the slot"
+	case *ast.VarDecl:
+		if ip, isIdent := keeper.Pattern.(*ast.IdentPat); isIdent {
+			return closureVia(ip.Name)
+		}
+		return "the slot"
+	}
+	return ""
+}
+
+// staticSlotsOf returns the unresolved requirements that value, a value of the current body, fits
+// a slot.
+func (c *checker) staticSlotsOf(value ast.Expr) []*staticSlotReq {
+	var out []*staticSlotReq
+	for _, req := range c.staticSlots {
+		if req.value == value && req.fn == c.fn {
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
+// resolveStaticSlots decides each queued 'static-slot requirement by reading where the lifetime
+// of its source comes from, as funcLtSources finds:
 //
 //   - A source reaching only call-only parameters and signature lifetimes is reported by
-//     checkCallOnlyParams or the signature's lifetime checks, so err is dropped.
-//   - A source reaching a closure names the closure's first borrowing capture in err.
-//   - A source reaching only closures in tentativeClosures holds a borrow only if a captured
-//     binding settles to something other than a value type. err is held back for
-//     settleTentativeFuncEscapes to decide once those settle.
+//     checkCallOnlyParams or the signature's lifetime checks, so the requirement is dropped.
+//   - A closure in tentativeClosures whose captures all settled to value types copies them, so it
+//     holds no borrow. A source reaching only such closures meets the requirement.
+//   - A slot that can keep the borrows of every closure the source reaches keeps them, as
+//     keepCaptures describes.
+//   - Any other source is a FuncKeptForStaticError. An error that repeats the message and span of
+//     one already reported is dropped.
 //
-// It returns whether err is reported now.
-func (c *checker) sortFuncKeptForStatic(err *FuncKeptForStaticError) bool {
-	src := c.funcLtSources(err.Sub.Lt)
-	if len(src.closures) == 0 && !src.other {
-		return false
+// It also clears keeperOf. It must run once the enclosing component has solved, since a use later
+// in a body can settle a captured type, and before the dataflow pass, which reads the stores
+// keepCaptures marks.
+func (c *checker) resolveStaticSlots() {
+	reqs := c.staticSlots
+	c.staticSlots = nil
+	type diagnostic struct {
+		span ast.Span
+		msg  string
 	}
-	err.source, err.keeper, err.site = c.funcKeptNames(err)
-	if n, ok := c.prov.NodeFor(err.Super); ok {
-		_, err.inferred = n.(*ast.FuncExpr)
+	reported := set.NewSet[diagnostic]()
+	if len(reqs) > 0 {
+		// An earlier call may have reported the same error, so its reports are read back.
+		for _, e := range c.errs {
+			if kept, ok := e.(*FuncKeptForStaticError); ok {
+				reported.Add(diagnostic{kept.Span(), kept.Message()})
+			}
+		}
 	}
+	for _, req := range reqs {
+		src := c.funcLtSources(req.sub.Lt)
+		src.closures = slices.DeleteFunc(src.closures, c.closureSettled)
+		if len(src.closures) == 0 && !src.other {
+			continue
+		}
+		if c.keepCaptures(req, src) {
+			continue
+		}
+		req.dropStores()
+		err := c.funcKeptError(req, src)
+		d := diagnostic{err.Span(), err.Message()}
+		if reported.Contains(d) {
+			continue
+		}
+		reported.Add(d)
+		c.errs = append(c.errs, err)
+	}
+	c.keeperOf = nil
+}
+
+// funcKeptError returns the error that reports req, whose source comes from src. It names the
+// first borrowing capture of the first closure in src that has one.
+func (c *checker) funcKeptError(req *staticSlotReq, src funcLtSourceSet) *FuncKeptForStaticError {
+	err := &FuncKeptForStaticError{Sub: req.sub, Super: req.super, prov: c.prov, inferred: c.isInferredSlot(req)}
+	err.source, err.keeper, err.site = c.funcKeptNames(req)
 	for _, lt := range src.closures {
 		if b, found := c.closureBorrows[lt]; found {
 			err.borrowed, err.local = b.name, b.local
 			break
 		}
 	}
-	tentative := !src.other && len(src.closures) > 0
-	for _, lt := range src.closures {
-		if _, found := c.tentativeClosures[lt]; !found {
-			tentative = false
-		}
-	}
-	if tentative {
-		c.heldFuncEscapes = append(c.heldFuncEscapes, heldFuncEscape{err: err, closures: src.closures})
-		return false
-	}
-	if c.recordKeptCaptures(err, src) {
-		return false
-	}
-	return true
+	return err
 }
 
-// recordKeptCaptures reports whether the slot err names can keep the borrows of each closure its
-// source holds a borrow through, and records the value it keeps when it can. It can when the
-// source holds a borrow only through closures written in the current body whose captures are
-// all keepable, as closureBorrow describes, and the slot is a written type that an argument or
-// an assigned value fills. err.inferred must be set.
+// isInferredSlot reports whether req's slot has the type of a closure, which an unannotated
+// binding took from its initializer, rather than a written type.
+func (c *checker) isInferredSlot(req *staticSlotReq) bool {
+	_, inferred := c.nodeOfType(req.super).(*ast.FuncExpr)
+	return inferred
+}
+
+// keepCaptures reports whether req's slot can keep the borrows of each closure its source holds a
+// borrow through, and marks the stores of the value it keeps when it can. It can when the source
+// holds a borrow only through closures written in the body of the site whose captures are all
+// keepable, as closureBorrow describes, and none of them is in tentativeClosures. The slot must
+// also be a written type that an argument or an assigned value fills.
 //
-// The value is added to the body's keptCaptures, and an assignment or a declaration gets its
-// retainedStore here. The dataflow pass then keeps each loan the closures hold of those locals
-// for the rest of the program, as keepCaptureLoans describes.
-func (c *checker) recordKeptCaptures(err *FuncKeptForStaticError, src funcLtSourceSet) bool {
+// The dataflow pass then keeps each loan the closures hold of those locals for the rest of the
+// program, as keepCaptureLoans describes.
+func (c *checker) keepCaptures(req *staticSlotReq, src funcLtSourceSet) bool {
 	// A slot whose type an unannotated binding took from a closure keeps nothing for 'static.
-	if c.fn == nil || err.inferred || src.other || len(src.closures) == 0 {
+	if req.fn == nil || req.keeper == nil || src.other || c.isInferredSlot(req) {
 		return false
 	}
 	var locals borrowedLocals
 	for _, lt := range src.closures {
+		// Whether a tentative closure is keepable was judged before the types of its captures
+		// settled, so a capture may hold a borrow from outside the body.
+		if _, tentative := c.tentativeClosures[lt]; tentative {
+			return false
+		}
 		b, found := c.closureBorrows[lt]
-		if !found || !b.keepable || c.fn.frameClosures == nil || !c.fn.frameClosures.Contains(lt) {
+		if !found || !b.keepable || req.fn.frameClosures == nil || !req.fn.frameClosures.Contains(lt) {
 			return false
 		}
 		locals.roots = append(locals.roots, b.locals.roots...)
 		locals.vars = append(locals.vars, b.locals.vars...)
 	}
-	value, keeper := c.keptValue(err)
-	if keeper == nil {
-		return false
+	t := req.fn.events
+	if t == nil || t.cfg == nil {
+		return true
 	}
-	if c.fn.keptCaptures == nil {
-		c.fn.keptCaptures = map[ast.Expr]borrowedLocals{}
-	}
-	c.fn.keptCaptures[value] = locals
-	// A call records a store for each argument its parameters keep. An assignment or a
-	// declaration gets its store here, since a slot it fills keeps the closure from then on.
-	var via string
-	switch keeper := keeper.(type) {
-	case *ast.BinaryExpr:
-		via = "the slot"
-		if text := placeText(keeper.Left); text != "" {
-			via = closureVia(strings.Trim(text, "`"))
-		}
-	case *ast.VarDecl:
-		via = "the slot"
-		if ip, isIdent := keeper.Pattern.(*ast.IdentPat); isIdent {
-			via = closureVia(ip.Name)
+	noted := false
+	for _, store := range t.retained {
+		switch {
+		case store.expr != req.value:
+		case store.call == nil || store.static:
+			store.keep(locals)
+			noted = true
+		default:
+			// The store holds the value for a lifetime such as 'a, which another slot of the
+			// same parameter has. The closures in that slot still need it.
+			store.keptRoots = append(store.keptRoots, locals.roots...)
 		}
 	}
-	if via != "" {
-		if at, ok := c.eventStmtRef(); ok {
-			c.noteRetainedClosureStore(retainedStore{via: via, expr: value, at: at, static: true})
-		}
+	if !noted && req.store != nil {
+		req.store.keep(locals)
+		t.retained = append(t.retained, req.store)
 	}
 	return true
 }
 
-// keptValue returns the value err's slot receives, an argument or an assigned or declared
+// dropStores removes each store of req's value into a module-level binding from the body's event
+// table, since the store is itself an error. A call's stores stay, because the parameter's own
+// lifetimes keep the argument there.
+func (req *staticSlotReq) dropStores() {
+	if req.fn == nil || req.fn.events == nil || req.value == nil {
+		return
+	}
+	t := req.fn.events
+	t.retained = slices.DeleteFunc(t.retained, func(store *retainedStore) bool {
+		return store.expr == req.value && store.call == nil
+	})
+}
+
+// keptValue returns the value req's slot receives, an argument or an assigned or declared
 // value, and the call, assignment, or declaration that receives it. It returns nil for both
-// when keeperOf names neither the source's own node nor err's site. The source's node comes
-// first, since a rest argument is checked with the whole call as the site, and that call can
-// itself be an argument of another call.
-func (c *checker) keptValue(err *FuncKeptForStaticError) (ast.Expr, ast.Node) {
-	for _, n := range []ast.Node{c.nodeOfType(err.Sub), err.site} {
+// when keeperOf names neither the source's own node nor req's site. An assignment that is the
+// site stands for the value it assigns. The source's node comes first, since a rest argument is
+// checked with the whole call as the site, and that call can itself be an argument of another
+// call.
+func (c *checker) keptValue(req *staticSlotReq) (ast.Expr, ast.Node) {
+	site := req.site
+	if assign, ok := site.(*ast.BinaryExpr); ok && assign.Op == ast.Assign {
+		site = assign.Right
+	}
+	for _, n := range []ast.Node{c.nodeOfType(req.sub), site} {
 		if e, isExpr := n.(ast.Expr); isExpr {
 			if k, found := c.keeperOf[e]; found {
 				return e, k
@@ -670,22 +813,22 @@ func (c *checker) noteKeeper(value ast.Expr, keeper ast.Node) {
 	c.keeperOf[value] = keeper
 }
 
-// funcKeptNames returns the phrases err names its source and the slot that keeps it by. The
+// funcKeptNames returns the phrases an error names req's source and the slot that keeps it by. The
 // source is "`show`" when the blamed expression reads the binding `show`, "this closure" when
 // it is a closure, and "this function" otherwise. The blamed expression is the node of the
 // source's type, or the site when that node is missing or in another source, as Span blames.
 // The keeper is the callee of a call, the target of an assignment, or the binding a
 // declaration initializes, and "" otherwise.
 //
-// blamedSite is the site err should blame. It is err's site, or the value an assigning site
+// blamedSite is the site the error should blame. It is req's site, or the value an assigning site
 // assigns, so the error blames the value.
-func (c *checker) funcKeptNames(err *FuncKeptForStaticError) (source, keeper string, blamedSite ast.Node) {
-	blamedSite = err.site
-	site := err.site
+func (c *checker) funcKeptNames(req *staticSlotReq) (source, keeper string, blamedSite ast.Node) {
+	blamedSite = req.site
+	site := req.site
 	// An argument or an assigned value is checked with the value as the site, so the call
 	// or the assignment it belongs to keeps it.
-	if _, k := c.keptValue(err); k != nil {
-		site = k
+	if req.keeper != nil {
+		site = req.keeper
 	}
 	switch site := site.(type) {
 	case *ast.CallExpr:
@@ -703,7 +846,7 @@ func (c *checker) funcKeptNames(err *FuncKeptForStaticError) (source, keeper str
 		}
 	}
 	blamed := blamedSite
-	if n, ok := c.prov.NodeFor(err.Sub); ok && (blamedSite == nil || n.Span().SourceID == blamedSite.Span().SourceID) {
+	if n, ok := c.prov.NodeFor(req.sub); ok && (blamedSite == nil || n.Span().SourceID == blamedSite.Span().SourceID) {
 		blamed = n
 	}
 	source = "this function"
@@ -742,61 +885,19 @@ func placeText(e ast.Expr) string {
 	}
 }
 
-// heldFuncEscape is one FuncKeptForStaticError sortFuncKeptForStatic kept back. closures holds
-// the lifetimes of the tentative closures its source holds a borrow through.
-type heldFuncEscape struct {
-	err      *FuncKeptForStaticError
-	closures []*soltype.LifetimeVar
-}
-
-// settleTentativeFuncEscapes reports each held FuncKeptForStaticError unless every closure its
-// source holds a borrow through has type variables that all settled to value types. Such a
-// closure copies what it captures, so it holds no borrow. An error that repeats the message
-// and span of one already reported is dropped. It also clears keeperOf. It must run once the
-// enclosing component has solved, since a use later in the body can settle a variable.
-func (c *checker) settleTentativeFuncEscapes() {
-	held := c.heldFuncEscapes
-	c.heldFuncEscapes = nil
-	// Every FuncKeptForStaticError of the component named its keeper when it was reported.
-	c.keeperOf = nil
-	if len(held) == 0 {
-		return
+// closureSettled reports whether lt is the lifetime of a closure in tentativeClosures whose every
+// type variable settled to a value type.
+func (c *checker) closureSettled(lt *soltype.LifetimeVar) bool {
+	vars, tentative := c.tentativeClosures[lt]
+	if !tentative {
+		return false
 	}
-	type diagnostic struct {
-		span ast.Span
-		msg  string
-	}
-	// A held error can only repeat another FuncKeptForStaticError, so only those are rendered.
-	reported := set.NewSet[diagnostic]()
-	for _, e := range c.errs {
-		if kept, ok := e.(*FuncKeptForStaticError); ok {
-			reported.Add(diagnostic{kept.Span(), kept.Message()})
-		}
-	}
-	for _, h := range held {
-		if c.closuresSettled(h.closures) {
-			continue
-		}
-		d := diagnostic{h.err.Span(), h.err.Message()}
-		if reported.Contains(d) {
-			continue
-		}
-		reported.Add(d)
-		c.errs = append(c.errs, h.err)
-	}
-}
-
-// closuresSettled reports whether every type variable of each closure in closures settled to a
-// value type.
-func (c *checker) closuresSettled(closures []*soltype.LifetimeVar) bool {
-	for _, lt := range closures {
-		for _, v := range c.tentativeClosures[lt] {
-			// A variable no caller fills, as `val n = count()` holds, holds only the values
-			// that flow into it, so its lower bounds decide it too.
-			heldValues := !c.openVars.Contains(v) && c.holdsOnlyValueTypes(v, set.NewSet[*soltype.TypeVarType]())
-			if !settlesToValueType(v) && !heldValues {
-				return false
-			}
+	for _, v := range vars {
+		// A variable no caller fills, as `val n = count()` holds, holds only the values
+		// that flow into it, so its lower bounds decide it too.
+		heldValues := !c.openVars.Contains(v) && c.holdsOnlyValueTypes(v, set.NewSet[*soltype.TypeVarType]())
+		if !settlesToValueType(v) && !heldValues {
+			return false
 		}
 	}
 	return true

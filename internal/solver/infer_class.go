@@ -2072,11 +2072,11 @@ func (c *checker) memberStub(scope *Scope, lvl int, m pendingMember, self *solty
 	// errors from there, so the ones raised here are dropped. The probe commits, so a
 	// bound a written `<T: C>` records on the parameter's variable stays.
 	p := c.openProbe()
-	errsLen := len(c.errs)
+	mark := c.markDiagnostics()
 	c.memberName = m.name
 	sig := c.inferMemberFunc(scope, lvl, m, c.ctx.selfView(self, body), nil)
 	c.closeProbe(p, true)
-	c.errs = c.errs[:errsLen]
+	c.dropDiagnosticsSince(mark)
 	return sig
 }
 

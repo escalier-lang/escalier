@@ -562,6 +562,27 @@ fn f(g) { onClick(g) }`,
 	}
 }
 
+// TestStaticSlotRequirement asserts that a function with a lifetime of its own flowing into a
+// 'static slot queues a requirement and returns no error, and that a discarded trial takes its
+// requirement off the queue.
+func TestStaticSlotRequirement(t *testing.T) {
+	ctx := &Context{}
+	sub := &soltype.FuncType{Ret: &soltype.UndefinedType{}, Lt: ctx.freshLifetime(0)}
+	super := &soltype.FuncType{Ret: &soltype.UndefinedType{}, Lt: soltype.Static}
+
+	// A trial that queues a requirement does not fit, and its requirement goes with its bounds.
+	trial := ctx.trialUnderProbe(sub, super)
+	require.Empty(t, trial.errs)
+	require.Len(t, trial.slots, 1)
+	require.False(t, trial.fits())
+	require.Empty(t, ctx.staticSlots)
+
+	require.Empty(t, ctx.Constrain(sub, super))
+	require.Len(t, ctx.staticSlots, 1)
+	require.Same(t, sub, ctx.staticSlots[0].sub)
+	require.Same(t, super, ctx.staticSlots[0].super)
+}
+
 // A function parameter written `fn` with no lifetime is only called during the call, unless
 // the signature ties its lifetime to the result. TestCallOnlyFunc covers bodies that use such a
 // parameter and asserts the full message, with its span, of each error they report.
@@ -1302,8 +1323,8 @@ fn setup(c: boolean, n, g: fn () -> undefined) {
     return n.x
 }`,
 			want: []string{
-				"3:25-3:26: 'g' may borrow values that live only during the call, but it is stored where it lives for the whole program; write `g: 'static fn () -> undefined` to keep it",
 				"6:12-6:13: `h` borrows `n`, but `sink` keeps it for 'static; pass a function that borrows nothing",
+				"3:25-3:26: 'g' may borrow values that live only during the call, but it is stored where it lives for the whole program; write `g: 'static fn () -> undefined` to keep it",
 			},
 		},
 		// hold keeps its argument for 'static, so the closure is rejected there, and its 'static
