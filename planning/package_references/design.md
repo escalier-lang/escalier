@@ -165,7 +165,8 @@ fn take() { val m = stats.counts }         // rejected
 A script's top-level bindings are locals of one body, not module-level values,
 so 2.1 doesn't apply. A closure in a script that passes a top-level value to an
 owned parameter takes the value, and a later use of it is a use-after-move.
-Implemented. `TestScriptValuePassedToOwnedParam`, which PR #2215 adds, covers it.
+Implemented on `main`. PR #2215 adds `TestScriptValuePassedToOwnedParam`, which
+covers it.
 
 ### 2.5 Alternatives considered
 
@@ -359,12 +360,14 @@ fn f() {
 }
 ```
 
-Today, while PR #2215 is open, a call into any package takes its arguments without
-moving them, whatever the parameter's form. A local argument to an owned
-package parameter still moves, and a borrow the argument carries is still
-checked for escaping the caller's frame. Issue #2222 is done when the conversion
-applies the rules above, that exemption is removed, and tests cover an
-immutable borrow, a mutable borrow and an owned parameter with the caller
+On `main`, an owned package parameter takes its argument the same way an
+Escalier one does, so the call moves a local argument. PR #2215, which is
+open, rejects passing a module-level value to an owned Escalier parameter. It
+exempts package calls from that rejection, since a package parameter's
+ownership is a guess, and still checks a borrow the argument carries for
+escaping the caller's frame. Issue #2222 is done when the conversion applies
+the rules above, package calls no longer need that exemption, and tests cover
+an immutable borrow, a mutable borrow and an owned parameter with the caller
 errors each one produces.
 
 ### 3.5 Lifetimes
@@ -470,8 +473,9 @@ interfaces rather than readonly collections, so no type-based rule finds them.
 Standard-library parameters follow rules 1 to 4 and 6 of 3.4. Rule 5's name
 heuristic stays off, and an overlay marks each parameter the runtime keeps, such
 as `Array.prototype.push`'s items and `Map.prototype.set`'s value. To do,
-issue #2222. Today a call into the prelude or a pseudo-package moves none of its
-arguments, the same as a call into an npm package, while PR #2215 is open.
+issue #2222. On `main`, a call into the prelude or a pseudo-package moves an
+argument passed to an owned parameter, the same as an npm package call. PR
+#2215 applies its package-call exemption to these calls too.
 
 ### 4.5 Regeneration
 
