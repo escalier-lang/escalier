@@ -1146,9 +1146,18 @@ fn go() -> number {
 }
 ```
 
-A store of a `&mut` borrow into a module-level `&mut` binding reports
-`cannot constrain immutable object <: mutable object`. The fix is tracked by
-[#2249](https://github.com/escalier-lang/escalier/issues/2249).
+A `&mut` borrow is copied the same way into a module-level `&mut` binding, and
+the source can still be written. A `&` borrow cannot fill a `&mut` binding, by
+T4.
+
+```esc
+declare var sink: &mut {x: number}
+
+fn keepMut(m: &'static mut {x: number}) {
+    sink = m
+    m.x = 2          // accepted, since the store copied m
+}
+```
 
 ### D9. Whether an escaping value moves or borrows
 
