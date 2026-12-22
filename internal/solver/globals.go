@@ -32,7 +32,7 @@ import (
 //   - A namespace adds each member whose name the bound namespace does not hold.
 //   - Any other declaration leaves the binding in place, and so does an interface
 //     whose name binds a class. The first declaration to claim a name keeps it, the
-//     rule ambientPackages follows.
+//     rule globalsPackages follows.
 
 // globalsMerge is what the package under inference contributes to the globals scope.
 type globalsMerge struct {

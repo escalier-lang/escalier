@@ -366,14 +366,6 @@ type checker struct {
 	// sources memoizes what source returned for each URI, so a package the import
 	// binder inspects before loading it reads its files once.
 	sources map[string]sourceResult
-	// ambient is the empty scope ambientScope builds over the prelude in a run with
-	// Options.NoAmbientNames set. Every other run uses globals as its ambient scope.
-	// The entry module's scope is a child of the ambient scope, so a module
-	// declaration shadows an ambient name and a file's import shadows both. A
-	// pseudo-package parents its scope at the prelude and never sees either one.
-	ambient *Scope
-	// noAmbientNames is Options.NoAmbientNames for this run.
-	noAmbientNames bool
 	// stdlibDir is Options.stdlibDir for this run.
 	stdlibDir string
 	// dependencies is Options.Dependencies for this run.
