@@ -4972,6 +4972,8 @@ func (c *checker) namesGetter(target, key soltype.Type) bool {
 // notes a lent element in lentElements.
 func (c *checker) recordElementRead(lvl int, e *ast.IndexExpr, elem, key, recv soltype.Type) soltype.Type {
 	value, lent, mut := c.elementRead(elem, key, recv, lvl)
+	// A body may be inferred more than once, and an earlier pass may have lent the element.
+	delete(c.lentElements, e)
 	if lent {
 		if c.lentElements == nil {
 			c.lentElements = map[*ast.IndexExpr]bool{}
