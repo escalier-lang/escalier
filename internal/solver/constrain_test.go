@@ -3,6 +3,7 @@ package solver
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/escalier-lang/escalier/internal/ast"
@@ -49,6 +50,33 @@ func messagesWithSpan(t *testing.T, errs []SolverError) []string {
 	msgs := make([]string, len(errs))
 	for i, e := range errs {
 		msgs[i] = msgWithSpan(t, e)
+	}
+	return msgs
+}
+
+// messagesWithLine renders each error as "line:col-line:col `source line`: message", where
+// the source line is the line the span starts on with its indentation trimmed. A span
+// often covers one operand of a larger expression, such as the `arr` of `arr.pop()`, and
+// the line shows the expression around it.
+func messagesWithLine(t *testing.T, errs []SolverError) []string {
+	t.Helper()
+	if len(errs) == 0 {
+		return nil
+	}
+	msgs := make([]string, len(errs))
+	for i, e := range errs {
+		span := e.Span()
+		line := ""
+		if source := sourceForTest(t, span.SourceID); source != nil && span.Start.Offset <= len(source.Contents) {
+			contents := source.Contents
+			start := strings.LastIndexByte(contents[:span.Start.Offset], '\n') + 1
+			end := len(contents)
+			if n := strings.IndexByte(contents[span.Start.Offset:], '\n'); n >= 0 {
+				end = span.Start.Offset + n
+			}
+			line = strings.TrimSpace(contents[start:end])
+		}
+		msgs[i] = fmt.Sprintf("%s `%s`: %s", spanWithSpanSource(t, span), line, e.Message())
 	}
 	return msgs
 }
