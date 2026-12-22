@@ -1861,13 +1861,43 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 		}
 	}
 	if !e.Mut {
-		return c.wrapBorrow(e, lvl, c.inferExpr(scope, lvl, e.Arg), false)
+		return c.wrapBorrow(e, lvl, c.wholeElementBorrow(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg)), false)
 	}
 	// A `&mut` borrow mutates what it borrows, so an owned layer of a binding needs a `mut`
 	// binding, which ownedMutation checks. The borrow then lends exactly the operand's
 	// own shape, so nothing is left to constrain.
 	sub, place := c.inferPlace(scope, lvl, e.Arg)
+	sub = c.wholeElementBorrow(lvl, e.Arg, sub)
 	return c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place))
+}
+
+// wholeElementBorrow returns t, the type of the read arg, as one borrow of the whole element
+// when arg lends an element typed as a union. A read of `arr[0]` off
+// `arr: &'a Array<{x: number} | string>` yields `&'a {x: number} | string`, and this returns
+// `&'a ({x: number} | string)`. The borrow is `&mut` when every borrow in t is. Any other t is
+// returned as it is.
+func (c *checker) wholeElementBorrow(lvl int, arg ast.Expr, t soltype.Type) soltype.Type {
+	index, isIndex := arg.(*ast.IndexExpr)
+	u, isUnion := t.(*soltype.UnionType)
+	if !isIndex || !isUnion {
+		return t
+	}
+	if _, lent := c.lentElements[index]; !lent {
+		return t
+	}
+	mut := true
+	var lts []soltype.Lifetime
+	for _, m := range u.Types {
+		if ref, isRef := m.(*soltype.RefType); isRef {
+			mut = mut && ref.Mut
+			lts = append(lts, ref.Lt)
+		}
+	}
+	inner, ok := peelBorrows(t).(soltype.RefInner)
+	if !ok {
+		return t
+	}
+	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}
 }
 
 // wrapBorrow wraps an already-typed operand in a `&` or `&mut` borrow, the
@@ -3952,7 +3982,14 @@ func (c *checker) inferObject(scope *Scope, lvl int, e *ast.ObjectExpr) soltype.
 				// SpreadNotObjectError on the recovery sentinel, the object twin of the array arm.
 				continue
 			}
-			obj, ground := newTypeEvaluator(c.ctx, newSeenPairs()).groundToObject(op)
+			source := op
+			// Spreading a borrow copies its fields, so the borrow is looked through when every
+			// field is a value type. A reference-shaped field would leave the literal owning a
+			// value the borrowed object still owns.
+			if ref, isRef := op.(*soltype.RefType); isRef && c.spreadCopiesValues(ref.Inner) {
+				source = ref.Inner
+			}
+			obj, ground := newTypeEvaluator(c.ctx, newSeenPairs()).groundToObject(source)
 			if !ground {
 				// A spread whose operand has no ground object shape — a type variable, a
 				// primitive — cannot merge its fields. Report it and keep the rest of the object.
@@ -4646,6 +4683,11 @@ func (c *checker) fieldBorrow(fieldType soltype.Type, readVar soltype.RefInner, 
 		}
 		return newUnion(nil, members), true
 	case *soltype.ObjectType, *soltype.TupleType, *soltype.ClassType, *soltype.AliasType:
+		// An alias of a value type, such as `type Id = number`, is copied like the type it
+		// names.
+		if c.ctx.copiesOutOfBorrow(fieldType) {
+			return nil, false
+		}
 		// A bare object/tuple field a borrowed receiver lends is read as a
 		// receiver-bounded borrow whose mutability follows the receiver (PR 14): a
 		// mutable borrow yields `&mut`, an immutable one `&`. This is where the lazy
@@ -4723,7 +4765,7 @@ func (c *checker) resolveIndexPath(scope *Scope, lvl int, e *ast.IndexExpr, objP
 		c.recordType(e, obj.value)
 		r = pathResult{value: obj.value}
 	} else {
-		r = c.dynamicIndexRead(e, obj.value, objPos)
+		r = c.dynamicIndexRead(lvl, e, obj.value, objPos)
 	}
 	r.shortCircuits = obj.shortCircuits
 	// An element is an owned layer of its container, the same as a field, so
@@ -4798,10 +4840,15 @@ func (c *checker) readsByPosition(recv soltype.Type) bool {
 // read, such as a parameter whose type is inferred from its uses, leaves the read
 // unsupported.
 //
+// The access is reduced with the receiver's borrow peeled, and elementRead puts the borrow
+// back on the element. `arr[0]` off `arr: &mut Array<{x: number}>` reads as
+// `&mut {x: number}`.
+//
 // The evaluator cannot reduce an access over type parameters alone, such as `item[key]`
 // for `item: T` and `key: K` with `K: keyof T`. Such a read is typed as `T[K]` when the
 // key is within `keyof T`, and is unsupported otherwise.
-func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos bool) pathResult {
+func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type, objPos bool) pathResult {
+	lender := recv
 	// A variadic tuple fixes the type at a position only within its prefix. Any other
 	// index reads one of the values the tuple may hold, so it reads off `Array` of them.
 	if key, ok := c.boundValueType(c.info.TypeOf(e.Index)); ok {
@@ -4810,9 +4857,7 @@ func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos b
 				if !objPos {
 					c.emitMemberRead(e)
 				}
-				elem := shape.prefix[i]
-				c.recordType(e, elem)
-				return pathResult{value: elem}
+				return pathResult{value: c.recordElementRead(lvl, e, shape.prefix[i], key, lender)}
 			}
 		}
 	}
@@ -4839,8 +4884,102 @@ func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos b
 	if !objPos {
 		c.emitMemberRead(e)
 	}
-	c.recordType(e, reduced)
-	return pathResult{value: reduced}
+	return pathResult{value: c.recordElementRead(lvl, e, reduced, access.Index, lender)}
+}
+
+// elementRead returns the value a read of an element typed elem yields off the receiver recv,
+// where key is the index's type. A borrowed receiver lends the element at the receiver's own
+// mutability and lifetime, by the rules fieldBorrow applies to a field. The value is elem
+// itself, and lent is false, in these cases:
+//
+//   - The receiver is owned.
+//   - The element is a value type, which is copied.
+//   - The element is a borrow, which is handed on.
+//   - The key names a getter, which returns a value the receiver does not hold.
+//
+// mut reports whether every borrow the read lends is `&mut`. A receiver joined from several
+// borrows, as `if c { a } else { b }` is, lends the element of each, and so does each member
+// of a union key.
+func (c *checker) elementRead(elem, key, recv soltype.Type, lvl int) (value soltype.Type, lent, mut bool) {
+	bound, ok := c.boundValueTypeKeepingParams(recv)
+	if !ok || !hasBorrowShape(bound) {
+		return elem, false, false
+	}
+	recvs, keys := []soltype.Type{bound}, []soltype.Type{key}
+	if u, isUnion := bound.(*soltype.UnionType); isUnion {
+		recvs = u.Types
+	}
+	if u, isUnion := key.(*soltype.UnionType); isUnion {
+		keys = u.Types
+	}
+	if len(recvs) == 1 && len(keys) == 1 {
+		ref, isRef := bound.(*soltype.RefType)
+		if !isRef || c.namesGetter(ref.Inner, key) {
+			return elem, false, false
+		}
+		borrow, ok := c.fieldBorrow(elem, nil, ref.Mut, ref.Lt, lvl)
+		if !ok {
+			return elem, false, false
+		}
+		if _, held := c.borrowOfType(elem); held {
+			return borrow, false, false
+		}
+		return borrow, true, ref.Mut
+	}
+	// Each receiver and key pair reads its own element, so the element of one joined array is
+	// not lent at the lifetime of another.
+	mut = true
+	var members []soltype.Type
+	for _, r := range recvs {
+		for _, k := range keys {
+			access := &soltype.IndexType{Target: peelBorrows(r), Index: k}
+			reduced, errs, ok := c.ctx.reduceResidual(access, newSeenPairs())
+			if !ok || len(errs) > 0 {
+				return elem, false, false
+			}
+			member, memberLent, memberMut := c.elementRead(reduced, k, r, lvl)
+			members = append(members, member)
+			if memberLent {
+				lent, mut = true, mut && memberMut
+			}
+		}
+	}
+	return newUnion(nil, members), lent, lent && mut
+}
+
+// namesGetter reports whether key names a getter of a value of type target.
+func (c *checker) namesGetter(target, key soltype.Type) bool {
+	name, ok := c.ctx.keyMemberName(key)
+	if !ok {
+		return false
+	}
+	carrier := c.memberCarrier(target)
+	if ct, isClass := c.classCarrier(carrier); isClass {
+		if body, ok := c.ctx.projectClassBody(ct); ok {
+			carrier = body
+		}
+	}
+	obj, isObj := carrier.(*soltype.ObjectType)
+	if !isObj {
+		return false
+	}
+	member, _ := obj.ReadMember(name)
+	_, isGetter := member.(*soltype.GetterElem)
+	return isGetter
+}
+
+// recordElementRead types the index read e as elementRead does, records the type on e, and
+// notes a lent element in lentElements.
+func (c *checker) recordElementRead(lvl int, e *ast.IndexExpr, elem, key, recv soltype.Type) soltype.Type {
+	value, lent, mut := c.elementRead(elem, key, recv, lvl)
+	if lent {
+		if c.lentElements == nil {
+			c.lentElements = map[*ast.IndexExpr]bool{}
+		}
+		c.lentElements[e] = mut
+	}
+	c.recordType(e, value)
+	return value
 }
 
 // typeParamAccess reports whether access is over type parameters alone and its key is

@@ -440,8 +440,9 @@ fn go() -> number {
 ```
 
 **F4. Every borrow is written.** A borrow is taken only through `&e` or
-`&mut e`. Here `e` is an owned place such as `p`, or a reference-shaped field
-read through a borrow, such as `line.start` with `line: &Line`. This holds at
+`&mut e`. Here `e` is an owned place such as `p`, or a reference-shaped field or
+element read through a borrow, such as `line.start` with `line: &Line` or
+`lines[0]` with `lines: &Array<Line>`. This holds at
 every flow site, including bindings, arguments, field and element stores,
 returns, and literal elements. A site that borrows without the `&` is an error,
 so every borrow is visible where it is taken, along with its mutability.

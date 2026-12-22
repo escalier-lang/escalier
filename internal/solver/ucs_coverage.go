@@ -631,6 +631,17 @@ func (c *checker) uncoveredMembers(scope *Scope, u *soltype.UnionType, cov cover
 		if c.memberTagged(scope, member, cov.covering) {
 			continue
 		}
+		// A shape tag names the shape of a value and not how the value is held, so `{x}`
+		// covers a `&{x: number}` member as it covers a `{x: number}` one. A borrowed enum
+		// is covered variant by variant.
+		if ref, isRef := member.(*soltype.RefType); isRef {
+			borrowed := &soltype.UnionType{Types: c.unionMembers(ref.Inner)}
+			inner := c.uncoveredMembers(scope, borrowed, cov)
+			uncovered.unmatched = append(uncovered.unmatched, inner.unmatched...)
+			uncovered.guarded = append(uncovered.guarded, inner.guarded...)
+			uncovered.refutable = append(uncovered.refutable, inner.refutable...)
+			continue
+		}
 		// A `boolean` member with one of its values named leaves only the other, so that
 		// value is the witness. `true` alone over `string | boolean` asks for `false`.
 		if isBoolean(member) {

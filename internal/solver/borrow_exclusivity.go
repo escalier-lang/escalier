@@ -381,7 +381,14 @@ func borrowOperator(mut bool) string {
 //   - A read of a field declared as a borrow, which hands on the field's own borrow.
 //   - A read that ends at a value type or a function, which copies.
 //   - A read off a receiver whose shape is not statically known, which has no declared field.
+//
+// An index read that lends an element, such as `arr[0]` with `arr: &Array<Line>`, is such a
+// read too.
 func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
+	if index, isIndex := src.(*ast.IndexExpr); isIndex {
+		mut, lent := c.lentElements[index]
+		return mut, lent
+	}
 	member, isMember := src.(*ast.MemberExpr)
 	if !isMember || member.Prop == nil {
 		return false, false

@@ -444,6 +444,10 @@ type checker struct {
 	// instance, or alias reads through such a variable. declaredField reads the fields of
 	// the variable off the declared type.
 	declaredReadShapes map[*soltype.TypeVarType]soltype.Type
+	// lentElements holds each index read that yields a borrow of an element its receiver owns,
+	// mapped to whether that borrow is `&mut`. fieldReadThroughBorrow asks for the borrow such
+	// a read makes to be written.
+	lentElements map[*ast.IndexExpr]bool
 	// readThroughLocals holds the inner variable of each read-through borrow a body-level
 	// `val` binds, as `q` binds one in `val q = p.x`. The binding generalizes, so each use of
 	// it instantiates a copy of the variable, and the freshener adds that copy to
