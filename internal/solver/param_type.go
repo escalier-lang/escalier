@@ -27,14 +27,14 @@ func (c *checker) queueParamTypeCheck(fe *ast.FuncExpr, p *ast.Param, pat ast.Pa
 
 // checkParamTypes reports each queued closure parameter that no context gave a type, and clears
 // the queue so a later group starts empty. It runs once every constraint of the component has
-// run.
+// run. lvl is the level the component's bindings generalize at.
 //
 // A context types a parameter through the constraint that checks the closure against the
 // function type it flows into. Parameters are contravariant, so that constraint makes the
 // context's parameter type a lower bound of the parameter's variable. The body's uses of the
 // parameter only add upper bounds, so a variable with no lower bound got its type from nowhere
 // but the body, unless the check ran under a probe that rolled its bounds back.
-func (c *checker) checkParamTypes() {
+func (c *checker) checkParamTypes(lvl int) {
 	pending := c.pendingParamTypes
 	c.pendingParamTypes = nil
 	// A closure is checked against its context in the component that infers it, so the
@@ -58,11 +58,18 @@ func (c *checker) checkParamTypes() {
 			}
 		}
 		c.report(err)
-		// The parameter has no type, so it recovers as `unknown`. A later component that uses
-		// the closure, such as a function that assigns a module-level `var` holding it, then
-		// checks against `unknown` rather than deciding the parameter's type. What pinning
-		// raises in the closure's own body is a consequence of the error reported above, so it
-		// is dropped.
+		// A variable above lvl becomes a type parameter when the binding generalizes, and each
+		// use instantiates a fresh copy, so no later component can decide it. In
+		// `val got = fn (mut o) { o.f = fn (k) { return k } }`, `k` stays the type parameter
+		// of `got`'s scheme.
+		if p.v.Level > lvl {
+			continue
+		}
+		// A variable at lvl or below is shared by every use, as one minted for a module-level
+		// `var` is. It recovers as `unknown`, so a later component that uses the closure, such
+		// as a function that assigns the `var`, checks against `unknown` rather than deciding
+		// the parameter's type. What pinning raises in the closure's own body is a consequence
+		// of the error reported above, so it is dropped.
 		c.ctx.constrain(&soltype.UnknownType{}, p.v, newSeenPairs(), false)
 	}
 }

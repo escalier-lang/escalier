@@ -276,8 +276,8 @@ val got = apply(1, fn (x) { return "s" })`,
 		},
 		{
 			// `o` is an unannotated parameter, so it declares no field `f` when the closure is
-			// stored. Nothing types `o` or `k`, so the check reports both and gives `k` an
-			// `unknown` lower bound beside its variable.
+			// stored. Nothing types `o` or `k`, so the check reports both. `got` generalizes, so
+			// `k` stays a type parameter of its scheme.
 			name: "StoreIntoUnannotatedParameter",
 			src: `
 val got = fn (mut o) {
@@ -285,7 +285,7 @@ val got = fn (mut o) {
   return undefined
 }`,
 			binding: "got",
-			want:    "fn <T0>(o: {f: 'static fn (k: T0 | unknown) -> T0}) -> undefined",
+			want:    "fn <T0>(o: {f: 'static fn (k: T0) -> T0}) -> undefined",
 			errs: []string{
 				"6:15-6:20: parameter 'mut o' has no type, and nothing the closure flows into supplies one; write its type",
 				"7:13-7:14: parameter 'k' has no type, and nothing the closure flows into supplies one; write its type",
