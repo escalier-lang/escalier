@@ -217,15 +217,23 @@ A function's return type decides whether the caller owns the result.
 
 | `.d.ts` return | Converted return | Status |
 |---|---|---|
-| `number[]` | `Array<number>`, owned | Implemented |
+| `number[]`, with no array parameter it may share with | `Array<number>`, owned | Implemented |
 | `readonly number[]`, `ReadonlyArray<number>` | `&'static Array<number>`, unless 3.3 judges it fresh | Implemented, PR #2213 |
 | `ReadonlyMap<K, V>`, `ReadonlySet<T>` | `&'static Map<K, V>`, `&'static Set<T>`, unless 3.3 judges it fresh | Implemented, PR #2213 |
 | `Items`, where `type Items = readonly number[]` | `&'static Items` | Implemented, PR #2220 |
-| An object type that may share structure with an object parameter | `&'a mut T`, tied to that parameter | Implemented, PR #2365 |
+| An object or tuple type that may share structure with an object or tuple parameter | `&'a mut T`, tied to that parameter | Implemented, PR #2365 |
+| `number[]` that may share structure with an array parameter, as in `reverse(xs: number[]): number[]` | `&'a mut Array<number>`, tied to that parameter | To do, issue #2222 |
 
-The guess for a mutable `T[]` return is that the function builds it fresh, as
-`map` or `slice` do. A package that keeps the array needs an override that
+The guess for a mutable `T[]` return with no array parameter is that the
+function builds it fresh. A package that keeps the array needs an override that
 declares `&'static mut Array<T>`.
+
+An array return that may share structure with an array parameter is tied to
+that parameter, the same as an object return. It depends on array parameters
+becoming borrows under 3.4. Under I3 this also borrows the result of a function
+that builds a fresh array from its argument, such as `slice` or `concat`. That
+is stricter than needed but sound, and an override or a fresh-return signal
+like those in 3.3 makes the result owned.
 
 The readonly borrow applies at any depth of the return type.
 `Promise<readonly number[]>` becomes `Promise<&'static Array<number>>`, and
