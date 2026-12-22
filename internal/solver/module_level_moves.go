@@ -37,7 +37,9 @@ type ModuleLevelMoveError struct {
 	// Method names the method whose `self` parameter takes ownership, when the moved value is
 	// the receiver of a call of that method. It is empty for any other move.
 	Method string
-	node   ast.Node
+	// IntoParam marks a move into a parameter that takes ownership of its argument.
+	IntoParam bool
+	node      ast.Node
 }
 
 func (*ModuleLevelMoveError) isSolverError()      {}
@@ -51,6 +53,9 @@ func (e *ModuleLevelMoveError) Message() string {
 	// so the message names the method instead of suggesting one.
 	if e.Method != "" {
 		return fmt.Sprintf("cannot move module-level value '%s' inside a function. The method '%s' takes `self` by value, so calling it moves '%s'", e.Source, e.Method, e.Source)
+	}
+	if e.IntoParam {
+		return fmt.Sprintf("cannot move module-level value '%s' into an owned parameter. Make the parameter a borrow and pass `&%s`", e.Source, e.Source)
 	}
 	return fmt.Sprintf("cannot move module-level value '%s' inside a function. Borrow it with `&%s`", e.Source, e.Source)
 }
@@ -332,6 +337,14 @@ func (c *checker) reportOwnedModuleMove(table *ownershipEvents, b ValueBinding, 
 	if table.spreads.Contains(node) && c.spreadCopiesValues(t) {
 		return
 	}
+	arg, intoParam := holder.target.(argTarget)
+	// A package's declarations come from TypeScript's types. Those are an npm package's
+	// `.d.ts`, or the TypeScript library the `std:` packages are generated from. TypeScript
+	// gives a parameter no ownership meaning, so a call into a package takes its arguments
+	// without moving them.
+	if intoParam && c.libraryCalls.Contains(arg.call) {
+		return
+	}
 	if table.moduleMoves.Contains(node) {
 		return
 	}
@@ -339,7 +352,7 @@ func (c *checker) reportOwnedModuleMove(table *ownershipEvents, b ValueBinding, 
 
 	// A moved place is a name, member read, or index read, all of which the printer renders.
 	text, _ := printer.Print(node, printer.DefaultOptions())
-	c.report(&ModuleLevelMoveError{Source: text, Method: receiverMethod(holder), node: node})
+	c.report(&ModuleLevelMoveError{Source: text, Method: receiverMethod(holder), IntoParam: intoParam, node: node})
 }
 
 // receiverMethod returns the name of the method whose call receives the value holder holds,
@@ -384,4 +397,92 @@ func (c *checker) spreadCopiesValues(t soltype.Type) bool {
 		prop, isProp := elem.(*soltype.PropertyElem)
 		return !isProp || !c.holdsValueType(prop.Type)
 	})
+}
+
+// calleeFromLibrary reports whether the callee e resolved to fn is declared in a package the
+// run loaded, such as the prelude, a `std:` package, or an npm package's types. It reads the
+// first of these the call has:
+//
+//   - the declaration fn was inferred from, reached through any instantiation that copied it;
+//   - the declaration the callee names, as a namespace member or a bare identifier;
+//   - the class a static method is read off, when the receiver names one;
+//   - the named class or alias of a method call's receiver.
+//
+// A callee none of these resolves answers false.
+func (c *checker) calleeFromLibrary(e *ast.CallExpr, fn *soltype.FuncType) bool {
+	packages := c.ctx.packages
+	if node, ok := c.originNode(fn); ok {
+		return packages.isLibrarySource(node.Span().SourceID)
+	}
+	if decl, ok := c.exprDecl(e.Callee); ok {
+		return packages.isLibrarySource(decl.Span().SourceID)
+	}
+	var object ast.Expr
+	switch callee := e.Callee.(type) {
+	case *ast.MemberExpr:
+		object = callee.Object
+	case *ast.IndexExpr:
+		object = callee.Object
+	default:
+		return false
+	}
+	if decl, ok := c.exprDecl(object); ok {
+		if _, isClass := decl.(*ast.ClassDecl); isClass {
+			return packages.isLibrarySource(decl.Span().SourceID)
+		}
+	}
+	if name, ok := c.receiverTypeName(c.info.TypeOf(object)); ok {
+		return packages.isLibraryKey(name)
+	}
+	return false
+}
+
+// originNode returns the AST node t was minted from, following each instantiation back to the
+// signature it copied. It answers false when the chain ends without a node.
+func (c *checker) originNode(t soltype.Type) (ast.Node, bool) {
+	for range maxExpandDepth {
+		origin, _ := c.prov.get(t)
+		switch origin := origin.(type) {
+		case FromAST:
+			return origin.Node, true
+		case FromInstantiation:
+			t = origin.From
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
+// exprDecl returns the declaration e names when e is a bare identifier or a namespace member.
+func (c *checker) exprDecl(e ast.Expr) (ast.Node, bool) {
+	if decl, ok := c.info.NamespaceMemberDecl(e); ok {
+		return decl, true
+	}
+	if ident, ok := e.(*ast.IdentExpr); ok {
+		return c.info.DeclOf(ident)
+	}
+	return nil, false
+}
+
+// receiverTypeName returns the registry key of the class or alias a receiver of type t is an
+// instance of. A borrow is read through, and a variable answers for its sole lower bound.
+func (c *checker) receiverTypeName(t soltype.Type) (string, bool) {
+	named, ok := soleLowerBound(t, func(x soltype.Type) (soltype.Type, bool) {
+		switch x := peelBorrows(x).(type) {
+		case *soltype.ClassType, *soltype.AliasType:
+			return x, true
+		}
+		return nil, false
+	})
+	if !ok {
+		return "", false
+	}
+	switch named := named.(type) {
+	case *soltype.ClassType:
+		return named.Name, true
+	case *soltype.AliasType:
+		return named.Name, true
+	}
+	return "", false
 }

@@ -1341,6 +1341,13 @@ func (c *checker) emitArgFlows(e *ast.CallExpr, fn *soltype.FuncType, ref livene
 		return
 	}
 
+	if fn != nil && len(e.Args) > 0 && c.calleeFromLibrary(e, fn) {
+		if c.libraryCalls == nil {
+			c.libraryCalls = set.NewSet[*ast.CallExpr]()
+		}
+		c.libraryCalls.Add(e)
+	}
+
 	for i, arg := range e.Args {
 		dest, ok := argDest(e, fn, i)
 		if !ok {

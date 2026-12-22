@@ -45,6 +45,10 @@ type checker struct {
 	// reads it at each call of a binding holding the closure.
 	capturesMovedBy map[ast.Func]map[string]ast.Node
 
+	// libraryCalls holds each call whose callee calleeFromLibrary traced to a loaded package.
+	// emitArgFlows fills it, and reportOwnedModuleMove reads it.
+	libraryCalls set.Set[*ast.CallExpr]
+
 	// pendingFlows holds each flow whose ownership F3 has not settled yet, across every body
 	// walked so far, keyed by what it waits on. settleFlowsWaitingOn turns each into its
 	// event once what it waits on is settled. See ownership_events.go.
