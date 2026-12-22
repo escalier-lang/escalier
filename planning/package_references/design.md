@@ -56,25 +56,25 @@ rejected:
 
 - Moving it inside a function body. `fn f() { val m = xs }` reports
   `cannot move module-level value 'xs' inside a function. Borrow it with &xs`.
-  Implemented, by #2211.
+  Implemented, by PR #2211.
 - Calling a method that takes `self` by value. `fn f() { return tok.consume() }`
   reports `cannot move module-level value 'tok' inside a function. The method
-  'consume' takes self by value, so calling it moves 'tok'`. Implemented, by
-  #2232.
+  'consume' takes self by value, so calling it moves 'tok'`. Implemented, which closed
+  issue #2232.
 - Binding it to a `val mut` at module level. `val mut ys = xs` reports
   ``cannot move module-level value 'xs' into a `mut` binding, since the module
   keeps it. Borrow it with &xs``. Implemented.
 - Passing it to an owned parameter of an Escalier function. It reports
   `cannot move module-level value 'xs' into an owned parameter. Make the
-  parameter a borrow and pass &xs`. To do, #2215.
+  parameter a borrow and pass &xs`. To do, PR #2215.
 - Moving it in another module-level initializer. `val ys = xs`, `Holder(xs)`,
   `take(xs)` and `{items: xs}` each hand `xs` to a second owner, and two such
-  initializers can move the same value twice. To do, #2230 and #2231.
+  initializers can move the same value twice. To do, issue #2230 and issue #2231.
 - Moving another package's value in an importer's top-level initializer.
-  `val m = stats.counts` binds the array `stats` owns. To do, #2233.
+  `val m = stats.counts` binds the array `stats` owns. To do, issue #2233.
 
 Under the `'static` borrow rule, the last three cases fail the same check as the
-first ones, with no separate checks for initializers or receivers. #2234 tracks
+first ones, with no separate checks for initializers or receivers. Issue #2234 tracks
 the rule itself. Until it lands, each case is its own check.
 
 A one-time handoff in an initializer, such as `val h = Holder(xs)`, is an error
@@ -149,14 +149,14 @@ fn take() { val m = stats.counts }         // rejected
 - `take` is rejected with `cannot move module-level value 'stats.counts' inside
   a function. Borrow it with &stats.counts`. Implemented.
 - `write` takes a mutable borrow of `stats.counts`, so an importer can change a
-  `val mut` without an accessor function. To do, #2234. Today the importer
+  `val mut` without an accessor function. To do, issue #2234. Today the importer
   reads `counts` without its `mut`, so `write` reports `cannot constrain
   immutable Array<number> <: mutable Array<number>`, and only a function such as
   `tally` lets an importer change it.
 - Displayed types leave out `'static` where the borrow is implied, so hover and
-  error messages show `&Array<number>`. To do, #2236.
+  error messages show `&Array<number>`. To do, issue #2236.
 - The generated `.d.ts` marks an immutable module-level value `readonly`, so
-  TypeScript callers can't mutate it. To do, #2235. Today
+  TypeScript callers can't mutate it. To do, issue #2235. Today
   `export val nums = [5, 1.23, -1]` emits
   `export declare const nums: [5, 1.23, -1]`.
 
@@ -165,7 +165,7 @@ fn take() { val m = stats.counts }         // rejected
 A script's top-level bindings are locals of one body, not module-level values,
 so 2.1 doesn't apply. A closure in a script that passes a top-level value to an
 owned parameter takes the value, and a later use of it is a use-after-move.
-Implemented. `TestScriptValuePassedToOwnedParam`, which #2215 adds, covers it.
+Implemented. `TestScriptValuePassedToOwnedParam`, which PR #2215 adds, covers it.
 
 ### 2.5 Alternatives considered
 
@@ -209,7 +209,7 @@ package is checked the same way as a call into an Escalier package.
 `export declare const items: readonly number[]` is a module-level value of the
 package, so 2.1 applies. An importer reads it through a `'static` borrow, which
 is immutable for a `const`. Implemented for function bodies. Top-level
-initializers in the importer are to do, #2233.
+initializers in the importer are to do, issue #2233.
 
 ### 3.2 Returns
 
@@ -218,10 +218,10 @@ A function's return type decides whether the caller owns the result.
 | `.d.ts` return | Converted return | Status |
 |---|---|---|
 | `number[]` | `Array<number>`, owned | Implemented |
-| `readonly number[]`, `ReadonlyArray<number>` | `&'static Array<number>`, unless 3.3 judges it fresh | Implemented, #2213 |
-| `ReadonlyMap<K, V>`, `ReadonlySet<T>` | `&'static Map<K, V>`, `&'static Set<T>`, unless 3.3 judges it fresh | Implemented, #2213 |
-| `Items`, where `type Items = readonly number[]` | `&'static Items` | Implemented, #2220 |
-| An object type that may share structure with an object parameter | `&'a mut T`, tied to that parameter | Implemented, #2365 |
+| `readonly number[]`, `ReadonlyArray<number>` | `&'static Array<number>`, unless 3.3 judges it fresh | Implemented, PR #2213 |
+| `ReadonlyMap<K, V>`, `ReadonlySet<T>` | `&'static Map<K, V>`, `&'static Set<T>`, unless 3.3 judges it fresh | Implemented, PR #2213 |
+| `Items`, where `type Items = readonly number[]` | `&'static Items` | Implemented, PR #2220 |
+| An object type that may share structure with an object parameter | `&'a mut T`, tied to that parameter | Implemented, PR #2365 |
 
 The guess for a mutable `T[]` return is that the function builds it fresh, as
 `map` or `slice` do. A package that keeps the array needs an override that
@@ -247,12 +247,12 @@ readonly return. To do, with no issue yet.
 
 `val mut m = d.make()` on a borrowed result is reported at the binding, since a
 borrow's mutability belongs to its type and the `mut` has no effect. To do,
-#2223. Today the first error appears at the first write.
+issue #2223. Today the first error appears at the first write.
 
 ### 3.3 Fresh versus shared readonly returns
 
 A readonly return that builds a new collection on each call becomes owned.
-Every other readonly return stays an immutable `'static` borrow. To do, #2219.
+Every other readonly return stays an immutable `'static` borrow. To do, issue #2219.
 
 ```ts
 export declare function range(n: number): readonly number[];   // fresh, so owned
@@ -285,7 +285,7 @@ has a fresh-sounding name but no parameters, so it stays a borrow.
 `createRange(n)` has both signals pointing to a fresh value, so it becomes
 owned.
 
-#2219 is done when `internal/dts_to_esc/ref_rewrite.go` applies these signals.
+Issue #2219 is done when `internal/dts_to_esc/ref_rewrite.go` applies these signals.
 A return judged fresh must be bindable with `val mut m: Array<number> = …`, and
 one judged shared must still be rejected. Tests should cover both in
 `TestNodeModulesImportRejectsUpgradingAReadonlyViewCall` and
@@ -296,29 +296,29 @@ one judged shared must still be rejected. Tests should cover both in
 Each parameter is bare, an immutable borrow, a mutable borrow or owned. The
 first rule below that gives an answer decides:
 
-1. An override or a JSDoc tag states the form. To do, #2207 and #2222.
+1. An override or a JSDoc tag states the form. To do, issue #2207 and issue #2222.
 2. A value type keeps its bare type, under I2. That covers a primitive and a
-   promise. Implemented, #2365.
+   promise. Implemented, PR #2365.
 3. A callback is a bare `fn` type, which the callee only calls during the call.
    `forEach(callbackfn: (value: T) => void)` converts to
    `forEach(callbackfn: fn (value: T) -> unknown)`. Implemented. A callback the
    callee keeps, as `addEventListener` and `setTimeout` do, is a `'static fn`.
-   To do, #2573 for the Web APIs and #2574 for third-party JavaScript.
+   To do, issue #2573 for the Web APIs and issue #2574 for third-party JavaScript.
 4. A reference type whose every reachable slot is `readonly` or a value type is
    an immutable borrow, under I1. `Readonly<{a: number}>` becomes
    `&Readonly<{a: number}>`. Implemented for object types. `readonly number[]`
-   becomes `&Array<number>`. To do, #2222. A `readonly T[]` whose elements hold
+   becomes `&Array<number>`. To do, issue #2222. A `readonly T[]` whose elements hold
    writable slots stays a mutable borrow, since an immutable borrow would forbid
    writes TypeScript allows.
 5. A function or method name that says the callee keeps its argument makes the
    parameter owned. The names are `register`, `add`, `set`, `push`, `append`,
    `insert`, `subscribe` and `on`. Owned is the form under which the caller
-   gives the value up, which is what keeping it means. To do, #2222.
+   gives the value up, which is what keeping it means. To do, issue #2222.
 6. Any other reference type is a mutable borrow, under I3. That covers an
    object, a class instance, a tuple and an array.
    `count(o: {n: number})` converts to `fn (o: &mut {n: number}) -> number`,
    and a caller writes `d.count(&mut o)`. Implemented for objects, class
-   instances and tuples. To do for arrays, #2222. `applyBorrowDefaults` in
+   instances and tuples. To do for arrays, issue #2222. `applyBorrowDefaults` in
    `internal/dts_to_esc/borrow_defaults.go` borrows a parameter only when the
    package declares its type as an object, and `Array` comes from the standard
    library, so `sortInPlace(xs: number[])` still converts to an owned
@@ -328,7 +328,7 @@ A rest parameter, a `this` parameter, a constructor parameter and a setter
 parameter keep their types as written. Implemented. Receivers follow their own
 policy. `Classify` in `internal/dts_to_esc/mutability.go` decides whether a
 method mutates `self`, using a `get` prefix rule and other name heuristics below
-user and built-in overrides. Implemented, with the policy open in #577 and #500.
+user and built-in overrides. Implemented, with the policy open in issue #577 and issue #500.
 
 Under these rules a module-level value reaches a package parameter the same way
 it reaches an Escalier one:
@@ -344,10 +344,10 @@ fn f() {
 }
 ```
 
-Today, while #2215 is open, a call into any package takes its arguments without
+Today, while PR #2215 is open, a call into any package takes its arguments without
 moving them, whatever the parameter's form. A local argument to an owned
 package parameter still moves, and a borrow the argument carries is still
-checked for escaping the caller's frame. #2222 is done when the conversion
+checked for escaping the caller's frame. Issue #2222 is done when the conversion
 applies the rules above, that exemption is removed, and tests cover an
 immutable borrow, a mutable borrow and an owned parameter with the caller
 errors each one produces.
@@ -358,7 +358,7 @@ A borrowed return is tied to the parameter it may borrow from. Otherwise it is
 `'static`.
 
 - An object return that may share structure with an object parameter takes a
-  lifetime parameter shared with that parameter. Implemented, #2365.
+  lifetime parameter shared with that parameter. Implemented, PR #2365.
 - A return whose type matches an array parameter's element type aliases that
   parameter. `first<T>(xs: readonly T[]): T` returns a borrow tied to `xs`. To
   do, with no issue yet. Phase 12 of `planning/lifetimes/implementation_plan.md`
@@ -391,7 +391,7 @@ override declare module "some-lib" {
 }
 ```
 
-Loading override files is to do, #2207. `OverrideLookup` in
+Loading override files is to do, issue #2207. `OverrideLookup` in
 `internal/dts_to_esc/mutability.go` has no implementation, so every caller
 passes a nil store. A mutable `'static` borrow return, as `getItems` declares
 above, is the only way a converted package can hand out shared state its
@@ -455,8 +455,8 @@ interfaces rather than readonly collections, so no type-based rule finds them.
 Standard-library parameters follow rules 1 to 4 and 6 of 3.4. Rule 5's name
 heuristic stays off, and an overlay marks each parameter the runtime keeps, such
 as `Array.prototype.push`'s items and `Map.prototype.set`'s value. To do,
-#2222. Today a call into the prelude or a pseudo-package moves none of its
-arguments, the same as a call into an npm package, while #2215 is open.
+issue #2222. Today a call into the prelude or a pseudo-package moves none of its
+arguments, the same as a call into an npm package, while PR #2215 is open.
 
 ### 4.5 Regeneration
 
@@ -477,26 +477,26 @@ after regenerating, so snapshots and fixtures stay in sync.
 
 ## 6. Related issues and pull requests
 
-- #2207: loading interop override files for `.d.ts` packages.
-- #2211: rejects moving a module-level value inside a function.
-- #2213: returns an npm readonly collection as a `'static` borrow.
-- #2215: rejects passing a module-level value to an owned parameter, and exempts
+- Issue #2207: loading interop override files for `.d.ts` packages.
+- PR #2211: rejects moving a module-level value inside a function.
+- PR #2213: returns an npm readonly collection as a `'static` borrow.
+- PR #2215: rejects passing a module-level value to an owned parameter, and exempts
   package calls.
-- #2219: telling a fresh readonly return from a shared one.
-- #2220: borrows a readonly collection returned through a type alias.
-- #2222: the ownership and mutability of `.d.ts` parameters.
-- #2223: a diagnostic for `val mut` on a borrow, whose `mut` has no effect.
-- #2230: a module-level initializer can give one mutable value two owners.
-- #2231: a module-level value can be moved twice by module-level initializers.
-- #2232: a consuming method could move a module-level instance inside a
+- Issue #2219: telling a fresh readonly return from a shared one.
+- PR #2220: borrows a readonly collection returned through a type alias.
+- Issue #2222: the ownership and mutability of `.d.ts` parameters.
+- Issue #2223: a diagnostic for `val mut` on a borrow, whose `mut` has no effect.
+- Issue #2230: a module-level initializer can give one mutable value two owners.
+- Issue #2231: a module-level value can be moved twice by module-level initializers.
+- Issue #2232: a consuming method could move a module-level instance inside a
   function. Fixed on `main`.
-- #2233: an importer's top-level initializer can move another package's
+- Issue #2233: an importer's top-level initializer can move another package's
   module-level value.
-- #2234: read every module-level reference value through a `'static` borrow.
-- #2235: emit an immutable module-level value as `readonly` in `.d.ts` output.
-- #2236: omit the implied `'static` when rendering a module-level value's
+- Issue #2234: read every module-level reference value through a `'static` borrow.
+- Issue #2235: emit an immutable module-level value as `readonly` in `.d.ts` output.
+- Issue #2236: omit the implied `'static` when rendering a module-level value's
   borrow type.
-- #2365: applies the value-type and uncertain-answer defaults in the declaration
+- PR #2365: applies the value-type and uncertain-answer defaults in the declaration
   converter.
-- #2573 and #2574: marking callbacks a callee keeps as `'static fn`.
-- #577 and #500: receiver mutability for `.d.ts` methods.
+- Issue #2573 and issue #2574: marking callbacks a callee keeps as `'static fn`.
+- Issue #577 and issue #500: receiver mutability for `.d.ts` methods.
