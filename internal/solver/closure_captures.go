@@ -86,6 +86,8 @@ func (c *checker) recordClosureCaptures(scope *Scope, closure ast.Func) {
 //   - A `var` binding, or a binding it writes. Each call reads or writes the binding itself.
 //   - A binding whose value is not a value type, such as an object. The closure reads it
 //     through a borrow.
+//   - A value that holds a borrow, such as a `&` parameter. The borrow's lifetime must outlive
+//     the closure's.
 //   - A value that holds a function with a lifetime other than 'static, in a union, an object
 //     property, or a type argument, as shortFuncLifetimes finds. That function's lifetime must
 //     outlive the closure's.
@@ -105,6 +107,28 @@ func (c *checker) recordClosureCaptures(scope *Scope, closure ast.Func) {
 // When each borrow the closure holds is of a local of the body it is written in, the lifetime
 // joins that body's frameClosures, for ownReturnedClosures to read.
 func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, ft *soltype.FuncType) {
+	var held []heldCapture
+	for _, capture := range c.closureCaptures(closure) {
+		held = append(held, heldCapture{name: capture.Name, writes: capture.IsMutable})
+	}
+	c.setCaptureRetention(scope, lvl, held, ft)
+}
+
+// heldCapture is one binding a function value reads through. name is the binding's name, and
+// writes says a call of the function may write the binding or what it holds.
+//
+// receiver is nil for a closure's capture, which reads the binding itself on each call. For a
+// method value such as `v.get` it is the type of the receiver the read binds, and a later
+// assignment to the binding does not reach the method value.
+type heldCapture struct {
+	name     string
+	writes   bool
+	receiver soltype.Type
+}
+
+// setCaptureRetention gives ft a lifetime for the borrows that captures hold, as
+// setClosureRetention describes.
+func (c *checker) setCaptureRetention(scope *Scope, lvl int, captures []heldCapture, ft *soltype.FuncType) {
 	// borrowed is the first capture that holds a borrow.
 	var borrowed closureBorrow
 	// allLocal says each capture that holds a borrow could be declared at module level
@@ -140,8 +164,8 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 	// holds the type variables of the other captures that may hold one.
 	definite := false
 	var undecided []*soltype.TypeVarType
-	for _, capture := range c.closureCaptures(closure) {
-		b, found := scope.GetValue(capture.Name)
+	for _, capture := range captures {
+		b, found := scope.GetValue(capture.name)
 		// A binding with no VarID and no declaration of its own, such as a global the
 		// prelude declares, is not a local. A parameter read by another parameter's default
 		// has a declaration but no VarID yet, since the body's locals are numbered later.
@@ -151,9 +175,15 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 		// The scheme's own type keeps an unsolved variable as a variable, where the binding's
 		// display type would render it as `never`.
 		held := schemeBody(b.Schemes[0])
+		readsVar := b.Kind == ast.VarKind
+		if capture.receiver != nil {
+			held, readsVar = capture.receiver, false
+		}
 		v, isVar := held.(*soltype.TypeVarType)
-		readOnly := b.Kind != ast.VarKind && !capture.IsMutable
-		byBorrow := c.capturesByBorrow(held)
+		readOnly := !readsVar && !capture.writes
+		// A value that is copied, such as a promise, may still hold borrows.
+		holdsBorrow := len(borrowLifetimes(held)) > 0
+		byBorrow := holdsBorrow || c.capturesByBorrow(held)
 		var heldLts []soltype.Lifetime
 		if held != nil {
 			heldLts = shortFuncLifetimes(held)
@@ -166,16 +196,16 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 		}
 		retained := len(heldLts) > 0
 		if !readOnly || isVar || retained || byBorrow {
-			retain(capture.Name, b)
+			retain(capture.name, b)
 			// A returned closure takes a local it captures, but not what a borrow or a closure
 			// inside the local borrows from outside the body.
-			framed = framed && c.isFrameLocal(capture.Name, b) && c.holdsOnlyFrameBorrows(held)
+			framed = framed && c.isFrameLocal(capture.name, b) && c.holdsOnlyFrameBorrows(held)
 			_, isVarDecl := bindingDecl(b).(*ast.VarDecl)
 			keepable = keepable && isVarDecl && b.VarID > 0
 			if b.VarID > 0 {
 				locals.roots = append(locals.roots, liveness.VarID(b.VarID))
-				if b.Kind == ast.VarKind {
-					locals.vars = append(locals.vars, borrowedVar{root: liveness.VarID(b.VarID), writes: capture.IsMutable})
+				if readsVar {
+					locals.vars = append(locals.vars, borrowedVar{root: liveness.VarID(b.VarID), writes: capture.writes})
 				}
 			}
 			// A closure the capture holds borrows its own locals, which go with it.
@@ -188,15 +218,23 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 			}
 		}
 		// Instantiating a generalized binding mints fresh variables, so a binding whose type
-		// holds no function with a lifetime is skipped before that. Instantiation keeps the shape of
-		// the type, so it cannot add one.
-		if !retained {
+		// holds neither a borrow nor a function with a lifetime is skipped before that.
+		// Instantiation keeps the shape of the type, so it cannot add one.
+		if !retained && !holdsBorrow {
 			continue
 		}
-		for _, lt := range shortFuncLifetimes(c.bindingValue(lvl, b)) {
-			retain(capture.Name, b)
+		value := capture.receiver
+		if value == nil {
+			value = c.bindingValue(lvl, b)
+		}
+		for _, lt := range shortFuncLifetimes(value) {
+			retain(capture.name, b)
 			c.ctx.constrainLt(lt, ft.Lt)
 			definite = true
+		}
+		// The function reads the capture's borrows on each call, so each one must outlive it.
+		for _, lt := range borrowLifetimes(value) {
+			c.ctx.constrainLt(lt, ft.Lt)
 		}
 	}
 	lt, isVar := ft.Lt.(*soltype.LifetimeVar)
@@ -220,11 +258,17 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 		c.tentativeClosures[lt] = undecided
 	}
 	if framed {
-		if c.fn.frameClosures == nil {
-			c.fn.frameClosures = set.NewSet[*soltype.LifetimeVar]()
-		}
-		c.fn.frameClosures.Add(lt)
+		c.noteFrameClosure(lt)
 	}
+}
+
+// noteFrameClosure adds lt, the lifetime of a closure whose every borrow is of a local of the
+// current body, to the body's frameClosures.
+func (c *checker) noteFrameClosure(lt *soltype.LifetimeVar) {
+	if c.fn.frameClosures == nil {
+		c.fn.frameClosures = set.NewSet[*soltype.LifetimeVar]()
+	}
+	c.fn.frameClosures.Add(lt)
 }
 
 // closureBorrow is the capture that makes a closure hold a borrow. name is the captured
@@ -266,6 +310,50 @@ func shortFuncLifetimes(t soltype.Type) []soltype.Lifetime {
 	}
 	return slices.DeleteFunc(retentionLifetimes(t), isStaticFuncLt)
 }
+
+// borrowLifetimes returns the lifetime of each borrow a value of type t holds other than
+// 'static. It reads each borrow and each class or alias lifetime argument in t, and the bounds
+// of each type variable it reaches. It does not enter a function type, since a function's
+// parameters and result are not values it holds. A nil t holds none.
+func borrowLifetimes(t soltype.Type) []soltype.Lifetime {
+	if t == nil {
+		return nil
+	}
+	v := &borrowLifetimeVisitor{vars: set.NewSet[*soltype.TypeVarType]()}
+	t.Accept(v, soltype.Positive)
+	return slices.DeleteFunc(v.lts, func(lt soltype.Lifetime) bool { return lt == nil || isStaticFuncLt(lt) })
+}
+
+// borrowLifetimeVisitor is the visitor borrowLifetimes runs.
+type borrowLifetimeVisitor struct {
+	lts  []soltype.Lifetime
+	vars set.Set[*soltype.TypeVarType]
+}
+
+func (v *borrowLifetimeVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltype.EnterResult {
+	switch t := t.(type) {
+	case *soltype.RefType:
+		if t.Lt != nil {
+			v.lts = append(v.lts, t.Lt)
+		}
+	case *soltype.FuncType:
+		return soltype.EnterResult{SkipChildren: true}
+	case *soltype.ClassType:
+		v.lts = append(v.lts, t.LifetimeArgs...)
+	case *soltype.AliasType:
+		v.lts = append(v.lts, t.LifetimeArgs...)
+	case *soltype.TypeVarType:
+		if !v.vars.Contains(t) {
+			v.vars.Add(t)
+			for _, b := range slices.Concat(t.LowerBounds, t.UpperBounds) {
+				b.Accept(v, pol)
+			}
+		}
+	}
+	return soltype.EnterResult{}
+}
+
+func (*borrowLifetimeVisitor) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
 
 // isFrameLocal reports whether b, the binding name resolves to, is a local of the body being
 // walked rather than of a body further out. Each body numbers its own locals, so the VarID of
@@ -552,8 +640,10 @@ func (c *checker) funcMovesCaptures(decl ast.Node) bool {
 //   - A source reaching only call-only parameters and signature lifetimes is reported by
 //     checkCallOnlyParams or the signature's lifetime checks, so err is dropped.
 //   - A source reaching a closure names the closure's first borrowing capture in err.
-//   - A source reaching only closures in tentativeClosures holds a borrow only if a captured
-//     binding settles to something other than a value type. err is held back for
+//   - A source whose closures borrow only locals the slot can keep is recorded by
+//     recordKeptCaptures, so err is dropped.
+//   - Any other source reaching only closures in tentativeClosures holds a borrow only if a
+//     captured binding settles to something other than a value type. err is held back for
 //     settleTentativeFuncEscapes to decide once those settle.
 //
 // It returns whether err is reported now.
@@ -578,11 +668,13 @@ func (c *checker) sortFuncKeptForStatic(err *FuncKeptForStaticError) bool {
 			tentative = false
 		}
 	}
-	if tentative {
-		c.heldFuncEscapes = append(c.heldFuncEscapes, heldFuncEscape{err: err, closures: src.closures})
+	// The slot can keep a borrow of a local whatever the local's type settles to, so this comes
+	// before a tentative closure is held back.
+	if c.recordKeptCaptures(err, src) {
 		return false
 	}
-	if c.recordKeptCaptures(err, src) {
+	if tentative {
+		c.heldFuncEscapes = append(c.heldFuncEscapes, heldFuncEscape{err: err, closures: src.closures})
 		return false
 	}
 	return true
@@ -707,6 +799,10 @@ func (c *checker) funcKeptNames(err *FuncKeptForStaticError) (source, keeper str
 		blamed = n
 	}
 	source = "this function"
+	// A method value holds its receiver the way a closure that captures the receiver does.
+	if c.info.IsMethodRead(blamed) {
+		source = "this closure"
+	}
 	switch n := blamed.(type) {
 	case *ast.IdentExpr:
 		source = "`" + n.Name + "`"
@@ -846,7 +942,13 @@ func (c *checker) funcLtSources(lt soltype.Lifetime) funcLtSourceSet {
 		if _, callOnly := c.callOnlyDepth[v]; callOnly || c.isSignatureLt(v) {
 			continue
 		}
-		next := slices.Clone(v.LowerBounds)
+		// The borrows of a closure v is a copy of are not sources of their own, since the walk
+		// stops at that closure.
+		captured := c.copiedClosureBorrows(v)
+		next := slices.DeleteFunc(slices.Clone(v.LowerBounds), func(lb soltype.Lifetime) bool {
+			lv, ok := lb.(*soltype.LifetimeVar)
+			return ok && captured.Contains(lv)
+		})
 		origin, proxied := c.ctx.ltProxyOrigin[v]
 		if proxied {
 			next = append(next, origin)
@@ -866,6 +968,27 @@ func (c *checker) funcLtSources(lt soltype.Lifetime) funcLtSourceSet {
 			out.other = true
 		}
 		pending = append(pending, next...)
+	}
+	return out
+}
+
+// copiedClosureBorrows returns the lifetimes of the borrows held by each closure that v is a
+// copy of and that borrows a capture itself, along with each copy of those lifetimes.
+// Instantiating a closure's type copies its lifetime and the lifetimes below it together.
+func (c *checker) copiedClosureBorrows(v *soltype.LifetimeVar) set.Set[*soltype.LifetimeVar] {
+	out := set.NewSet[*soltype.LifetimeVar]()
+	for _, origin := range c.ctx.ltCopies[v] {
+		if b, isClosure := c.closureBorrows[origin]; !isClosure || b.viaFuncs {
+			continue
+		}
+		for _, lb := range origin.LowerBounds {
+			if lv, ok := lb.(*soltype.LifetimeVar); ok {
+				out.Add(lv)
+				for _, copied := range c.ctx.ltCopies[lv] {
+					out.Add(copied)
+				}
+			}
+		}
 	}
 	return out
 }

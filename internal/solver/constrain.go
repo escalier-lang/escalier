@@ -3722,7 +3722,9 @@ func (c *Context) freshLifetimeArgs(ft *soltype.FuncType, lvl int) []soltype.Lif
 	}
 	fresh := make([]*soltype.LifetimeVar, len(ft.LifetimeParams))
 	lts := make([]soltype.Lifetime, len(ft.LifetimeParams))
+	onBinder := set.NewSet[*soltype.LifetimeVar]()
 	for i, lp := range ft.LifetimeParams {
+		onBinder.Add(lp.Var)
 		fresh[i] = c.freshLifetime(lvl)
 		fresh[i].Join = lp.Var.Join
 		lts[i] = fresh[i]
@@ -3731,6 +3733,15 @@ func (c *Context) freshLifetimeArgs(ft *soltype.FuncType, lvl int) []soltype.Lif
 	for i, lp := range ft.LifetimeParams {
 		for _, b := range lp.Bounds {
 			fresh[i].UpperBounds = append(fresh[i].UpperBounds, sub.lifetime(b))
+		}
+	}
+	// A lifetime the signature leaves unwritten is not on the binder, so the substitution leaves
+	// it as it is. Its bound names the binder's variable, and is repeated here for the fresh one.
+	for i, lp := range ft.LifetimeParams {
+		for _, lb := range lp.Var.LowerBounds {
+			if v, ok := lb.(*soltype.LifetimeVar); ok && !onBinder.Contains(v) {
+				c.constrainLt(v, fresh[i])
+			}
 		}
 	}
 	return lts

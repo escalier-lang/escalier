@@ -251,10 +251,10 @@ func (c *checker) noteRetainedClosureStore(store retainedStore) *retainedStore {
 	}
 	s := &store
 	s.locals, s.keeps = c.fn.keptCaptures[s.expr]
-	if p, ok := c.exprPlace(s.expr); ok && p.root > 0 {
+	if p, ok := c.exprPlace(s.expr); ok && p.root > 0 && c.methodClosure(s.expr) == nil {
 		s.place, s.named = p, true
 	}
-	s.closures = closuresIn(s.expr)
+	s.closures = c.closuresIn(s.expr)
 	t.retained = append(t.retained, s)
 	return s
 }
@@ -439,17 +439,18 @@ func (c *checker) noteRetainedHolder(holder liveness.VarID, init ast.Expr) {
 	}
 }
 
-// typeMentionsLifetime reports whether one of the lifetimes in `lts` occurs in `t`, as a borrow's
-// lifetime, a function's retention lifetime, or a class or alias lifetime argument.
+// typeMentionsLifetime reports whether one of the lifetimes in `lts` flows into a lifetime that
+// occurs in `t`, as lifetimeFlowsInto decides. A lifetime occurs as a borrow's lifetime, a
+// function's retention lifetime, or a class or alias lifetime argument.
 func typeMentionsLifetime(ctx *Context, t soltype.Type, lts []*soltype.LifetimeVar) bool {
 	if t == nil || len(lts) == 0 {
 		return false
 	}
 	occ, _ := walkLtOcc(t, soltype.Positive)
 	found, _ := lifetimeVarsIn(ctx, t)
+	held := slices.AppendSeq(found, maps.Keys(occ))
 	return slices.ContainsFunc(lts, func(lv *soltype.LifetimeVar) bool {
-		_, inOcc := occ[lv]
-		return inOcc || slices.Contains(found, lv)
+		return slices.ContainsFunc(held, func(to *soltype.LifetimeVar) bool { return lifetimeFlowsInto(lv, to) })
 	})
 }
 
@@ -584,10 +585,15 @@ func (d *bodyDataflow) noteStoreWrites(store *retainedStore, s *dataflowState) {
 // is not part of the value the scanned expression yields, and does not enter a closure's body.
 type closureCollector struct {
 	*ast.DefaultVisitor
+	c     *checker
 	found []*ast.FuncExpr
 }
 
 func (v *closureCollector) EnterExpr(e ast.Expr) bool {
+	if closure := v.c.methodClosure(e); closure != nil {
+		v.found = append(v.found, closure)
+		return false
+	}
 	switch e := e.(type) {
 	case *ast.FuncExpr:
 		v.found = append(v.found, e)
@@ -600,9 +606,10 @@ func (v *closureCollector) EnterExpr(e ast.Expr) bool {
 	return true
 }
 
-// closuresIn returns every closure the expression e carries by value.
-func closuresIn(e ast.Expr) []*ast.FuncExpr {
-	v := &closureCollector{DefaultVisitor: &ast.DefaultVisitor{}}
+// closuresIn returns every closure the expression e carries by value. A method value counts as
+// the closure methodClosure returns for it, once e has been inferred.
+func (c *checker) closuresIn(e ast.Expr) []*ast.FuncExpr {
+	v := &closureCollector{DefaultVisitor: &ast.DefaultVisitor{}, c: c}
 	e.Accept(v)
 	return v.found
 }

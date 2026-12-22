@@ -189,6 +189,13 @@ func (c *checker) inferVarDeclInit(scope *Scope, lvl int, d *ast.VarDecl, ns str
 		}
 	}
 	initT := c.inferExpr(scope, lvl, d.Init)
+	// The captures of a method value bound to a name are used where the name is called, as those
+	// of a closure bound to one are.
+	if closure := c.methodClosure(d.Init); closure != nil {
+		if _, isIdent := d.Pattern.(*ast.IdentPat); isIdent {
+			c.noteBoundClosure(closure)
+		}
+	}
 	// An unannotated name binds whatever its initializer produces, so a field read through a
 	// borrow binds a borrow and needs the borrow written. A destructuring pattern reads
 	// through the borrow itself and needs nothing written.

@@ -1,6 +1,8 @@
 package solver
 
 import (
+	"slices"
+
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
@@ -215,28 +217,36 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 }
 
 // lifetimeFlowsInto reports whether data of lifetime `from` can reach a borrow of lifetime
-// `to`. It can when the two are one variable, or when `from` is among the lower bounds of `to`,
-// directly or through other lifetime variables.
+// `to`. It can when the two are one variable, or when a chain of outlives bounds leads from
+// `from` to `to`. A bound inferred from a body is recorded on both variables. A bound a
+// signature declares, as in `<'a, 'b: 'a>`, is recorded only as an upper bound of 'b. So the
+// chain may follow upper bounds up from `from` and lower bounds down from `to` until the two
+// meet.
 func lifetimeFlowsInto(from, to *soltype.LifetimeVar) bool {
+	above := reachedLifetimes(from, func(lv *soltype.LifetimeVar) []soltype.Lifetime { return lv.UpperBounds })
+	below := reachedLifetimes(to, func(lv *soltype.LifetimeVar) []soltype.Lifetime { return lv.LowerBounds })
+	return slices.ContainsFunc(above.ToSlice(), below.Contains)
+}
+
+// reachedLifetimes returns lv and every lifetime variable reached from it by following the
+// bounds that `bounds` returns for each one.
+func reachedLifetimes(lv *soltype.LifetimeVar, bounds func(*soltype.LifetimeVar) []soltype.Lifetime) set.Set[*soltype.LifetimeVar] {
 	seen := set.NewSet[*soltype.LifetimeVar]()
-	stack := []*soltype.LifetimeVar{to}
-	for len(stack) > 0 {
-		lv := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if lv == from {
-			return true
-		}
-		if seen.Contains(lv) {
+	pending := []*soltype.LifetimeVar{lv}
+	for len(pending) > 0 {
+		cur := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen.Contains(cur) {
 			continue
 		}
-		seen.Add(lv)
-		for _, lb := range lv.LowerBounds {
-			if v, ok := lb.(*soltype.LifetimeVar); ok {
-				stack = append(stack, v)
+		seen.Add(cur)
+		for _, b := range bounds(cur) {
+			if next, ok := b.(*soltype.LifetimeVar); ok {
+				pending = append(pending, next)
 			}
 		}
 	}
-	return false
+	return seen
 }
 
 // selfIndex is the store position of a method call's receiver, which sits outside the
@@ -371,6 +381,9 @@ type lifetimeWalk struct {
 //
 //   - A borrow reports its own lifetime at base, then descends its referent, so a borrow of a
 //     borrow is reached.
+//   - A function reports its own lifetime at base, since that lifetime bounds the borrows the
+//     function holds. Its parameters and result are not values it holds, so neither is
+//     descended.
 //   - An object descends each named property at base plus that name. A member that names no
 //     field of its own descends at base, attributing what it holds to the enclosing object.
 //     walkObjElem says which members those are.
@@ -406,6 +419,10 @@ func (w *lifetimeWalk) walk(t soltype.Type, base []placeSeg) {
 			w.visit(lv, base)
 		}
 		w.walk(t.Inner, base)
+	case *soltype.FuncType:
+		if lv, ok := t.Lt.(*soltype.LifetimeVar); ok {
+			w.visit(lv, base)
+		}
 	case *soltype.ObjectType:
 		for _, elem := range t.Elems {
 			prop, isProp := elem.(*soltype.PropertyElem)

@@ -193,7 +193,7 @@ func loadAmbientChecker(dir string, groups PackageGroups, opts Options) *checker
 	c.info.ctx = c.ctx
 	// These are keyed by the node or function being inferred, and only while it is, so
 	// a run never reads the loaded packages' entries either.
-	c.ltMarks, c.memberFuncNames, c.methodSelfParams = nil, nil, nil
+	c.ltMarks, c.memberFuncNames, c.methodSelfParams, c.methodValueSelfs = nil, nil, nil, nil
 	c.closureCaptureInfo, c.moduleCaptures = nil, nil
 	// The copy allocates every slice with no spare capacity. An append by a run to a
 	// slice the cached checker holds then allocates, rather than writing into an array
@@ -303,6 +303,7 @@ func (c *checker) fork(source ModuleSource, groupSource GroupSource, groups Pack
 	f.callOnlyDepth = maps.Clone(c.callOnlyDepth)
 	f.callOnlyDeferredRead = maps.Clone(c.callOnlyDeferredRead)
 	f.methodSelfParams = maps.Clone(c.methodSelfParams)
+	f.methodValueSelfs = maps.Clone(c.methodValueSelfs)
 	f.declLifetimes = maps.Clone(c.declLifetimes)
 	f.placeholderTypes = maps.Clone(c.placeholderTypes)
 	f.enclosingLifetimes = maps.Clone(c.enclosingLifetimes)

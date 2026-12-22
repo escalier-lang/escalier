@@ -87,7 +87,9 @@ func (c *checker) checkSignatureImpliesBodyLifetimes(sig ast.FuncSig, recv *ast.
 	for _, sub := range order {
 		subVar := named[sub]
 		if forcedStatic(subVar) {
-			if !declared.static.Contains(sub) {
+			// A closure that captures a borrow of this lifetime and fills a 'static slot is
+			// reported at the slot.
+			if !declared.static.Contains(sub) && !c.keptThroughClosure(subVar) {
 				c.report(&LifetimeRelationUndeclaredError{Sub: sub, Super: "static", Param: binders[sub]})
 			}
 			// A lifetime that outlives 'static outlives every other, so each relation the
