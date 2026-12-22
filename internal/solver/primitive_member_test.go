@@ -75,9 +75,8 @@ func TestPrimitiveMemberReadsWrapper(t *testing.T) {
 			want: map[string]string{"n": "string"},
 		},
 		{
-			// `n` has no type when the body reads `toFixed`, so the read becomes a
-			// requirement on `n`. The `number` that `apply`'s parameter type passes in
-			// later satisfies it through `Number`.
+			// `apply`'s parameter types `n` as `number` before the body is checked, so the
+			// read finds `toFixed` through `Number`.
 			name: "CallbackReceiverSolvedAfterRead",
 			src: `
 				declare fn apply(f: fn (x: number) -> string) -> string
