@@ -718,6 +718,11 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// variable for each parameter, since the callee's signature gives each one its type.
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written {
 			c.addUnannotatedParamVar(v)
+			// A closure's context has to type a parameter the closure leaves unannotated. A
+			// class member is typed by its own signature, which checkMemberSignatures checks.
+			if fe, isClosure := node.(*ast.FuncExpr); isClosure && memberName == "" && member == nil && recv == nil {
+				c.queueParamTypeCheck(fe, p, pat, v)
+			}
 		}
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written && !isArg && body != nil && paramOnlyReadThrough(pat, rest, optional, body) {
 			pt = soltype.NewRef(false, c.ctx.freshLifetime(lvl), v)
@@ -1097,6 +1102,10 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// declaration. A bare `return` and a body with no return point are checked at the
 	// declaration.
 	returnPoints := []returnPoint{{site: node, t: ret}}
+	// bodyReturns holds the expression each return point returns, nil for a bare `return` or a
+	// body with none, for checkCanReturn to read when the return type is written. It stays nil
+	// otherwise.
+	var bodyReturns []ast.Expr
 	if len(collected) > 0 {
 		returnPoints = make([]returnPoint, len(collected))
 		for i, t := range collected {
@@ -1188,6 +1197,11 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			if hasBody {
 				for _, rp := range returnPoints {
 					c.constrain(rp.site, rp.t, annT) // body <: declared return
+					returned, _ := rp.site.(ast.Expr)
+					if rp.site == node {
+						returned = nil
+					}
+					bodyReturns = append(bodyReturns, returned)
 				}
 				// No caller can observe an annotated return the body never reaches, so warn
 				// and point at the annotation. A body that diverges into `never` on purpose
@@ -1226,7 +1240,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// waits until the enclosing group's bound graph is complete, since a mutually-recursive knot is
 	// not tied until every body in the group has been walked.
 	if hasBody {
-		c.queueReturnCheck(node, ft, lvl-1, memberName)
+		c.queueReturnCheck(node, ft, lvl-1, memberName, bodyReturns)
 		// The scope holds every name the signature's positions wrote, including a name a
 		// parameter after this one writes.
 		for i := range callOnlyParams {
@@ -3013,22 +3027,27 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 		// program's whole run. Any borrow the value carries must outlive every borrow
 		// region, so it escapes to 'static (M4 D3).
 		//
-		// The value-compatibility check runs against the source's CARRIER, not the
-		// borrow itself. CarrierOf is the identity on a non-borrow source, so an ordinary
-		// global write such as `n = 5` is unaffected. The peel only looks through a
-		// top-level borrow and drops the source's mutability check. The fuller treatment
-		// of an escaped borrow's mutability rides M4 G2. A union source such as
-		// `&p | null` is not peeled, so the constraint itself rejects a borrow member that
-		// fills an owned binding.
+		// A binding that holds a borrow checks the whole source, as a local one does. A `&mut`
+		// binding then takes a `&mut` source and rejects a `&` one.
+		//
+		// An owned binding checks the source's CARRIER, not the borrow itself. CarrierOf is
+		// the identity on a non-borrow source, so an ordinary global write such as `n = 5`
+		// is unaffected. A union source such as `&p | null` is not peeled, so the constraint
+		// itself rejects a borrow member that fills an owned binding.
 		//
 		// Escape runs only when the compatibility check passes, so a rejected store does
 		// not leave the source's lifetime forced to 'static.
 		errsBefore := len(c.errs)
-		c.constrain(e, soltype.CarrierOf(sourceT), checkTarget(targetT, missing))
+		_, borrowSlot := c.borrowOfType(targetT)
+		storedT := soltype.CarrierOf(sourceT)
+		if borrowSlot {
+			storedT = c.implicitMutBorrow(e.Right, sourceT, targetT)
+		}
+		c.constrain(e, storedT, checkTarget(targetT, missing))
 		// The peel above lets a top-level borrow pass the constraint against an owned binding,
 		// so T6 rejects it here. Reporting it here blames the source. The constraint would
 		// blame the source type's provenance, such as a parameter's annotation.
-		if _, borrowSlot := c.borrowOfType(targetT); !borrowSlot && len(c.errs) == errsBefore && !missing {
+		if !borrowSlot && len(c.errs) == errsBefore && !missing {
 			c.reportBorrowIntoOwned(e.Right, sourceT, targetT)
 		}
 		if len(c.errs) == errsBefore && !missing {

@@ -75,10 +75,9 @@ func TestPrimitiveMemberReadsWrapper(t *testing.T) {
 			want: map[string]string{"n": "string"},
 		},
 		{
-			// `n` has no type when the body reads `toFixed`, so the read becomes a
-			// requirement on `n`. The `number` that `apply`'s parameter type passes in
-			// later satisfies it through `Number`.
-			name: "CallbackReceiverSolvedAfterRead",
+			// `apply`'s parameter types `n` as `number` before the body is checked, so the
+			// read finds `toFixed` through `Number`.
+			name: "CallbackReceiverTypedByCallee",
 			src: `
 				declare fn apply(f: fn (x: number) -> string) -> string
 				val r = apply(fn (n) { return n.toFixed(2) })
