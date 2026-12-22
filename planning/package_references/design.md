@@ -277,18 +277,25 @@ These signals are listed from strongest to weakest:
 1. An explicit annotation. A per-package override file, or a JSDoc tag in the
    `.d.ts`, states the answer. This is the only signal that can make a getter
    or a property owned.
-2. The declaration form. A getter or a readonly property returns shared state.
+2. The package's JavaScript. When the package ships its source, an analysis
+   of the function body can see whether each return builds a new collection,
+   such as an array literal or the result of `map` or `slice`, or returns
+   one the module holds. A body that only returns new collections is fresh,
+   and one that returns a module-level or `this`-reachable collection is
+   shared. To do, issue #2574, which tracks analysing third-party JavaScript
+   for kept callbacks. The same analysis would answer this question.
+3. The declaration form. A getter or a readonly property returns shared state.
    A method or a function may return either.
-3. The parameters. A function with no parameters more likely returns state it
+4. The parameters. A function with no parameters more likely returns state it
    holds. One that computes from its arguments more likely builds a new value.
    This signal alone never judges a return fresh, since `getItemsFor(id)` reads
    shared state too.
-4. The name. A name that starts with `create`, `make`, `to`, `from`, `range`,
+5. The name. A name that starts with `create`, `make`, `to`, `from`, `range`,
    `clone` or `copy` suggests a fresh value. A name that starts with `get` or
    names a field suggests a shared one.
 
-A return is judged fresh only when signal 1 says so, or when signals 3 and 4
-both point to a fresh value and signal 2 does not rule it out. `createItems()`
+A return is judged fresh only when signal 1 or 2 says so, or when signals 4 and
+5 both point to a fresh value and signal 3 does not rule it out. `createItems()`
 has a fresh-sounding name but no parameters, so it stays a borrow.
 `createRange(n)` has both signals pointing to a fresh value, so it becomes
 owned.
