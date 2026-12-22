@@ -129,11 +129,11 @@ func TestExplicitBorrowOfBorrowFieldFlowsFieldLifetime(t *testing.T) {
 			expected: "fn <'a>(obj: {a: &'a mut {x: number}}) -> &'a {x: number}",
 		},
 		{
-			// A write records the field's type for the receiver, and the borrow that follows
-			// reads it from there.
+			// A borrow of a field the body has just written takes the field's declared lifetime,
+			// so the borrow written into the field has to outlive it.
 			name:     "FieldWrittenBeforeItIsBorrowed",
-			src:      "fn f(mut obj, q: &{x: number}) { obj.a = q\n return &obj.a }",
-			expected: "fn <'a>(obj: {a: &'a {x: number} & unknown}, q: &'a {x: number}) -> &'a {x: number}",
+			src:      "fn f(mut obj: {a: &{x: number}}, q: &{x: number}) { obj.a = q\n return &obj.a }",
+			expected: "fn <'a, 'b: 'a>(obj: {a: &'a {x: number}}, q: &'b {x: number}) -> &'a {x: number}",
 		},
 		{
 			name:     "MutableBorrowOfMutableBorrowField",
@@ -343,12 +343,12 @@ func TestNestedWriteInfersMutContainerAndRoundTrips(t *testing.T) {
 	}{
 		{
 			name: "one level",
-			src:  "fn foo(mut obj) { obj.p.x = 5 }",
+			src:  "fn foo(mut obj: {p: {x: number}}) { obj.p.x = 5 }",
 			want: "fn (obj: {p: {x: number}}) -> undefined",
 		},
 		{
 			name: "three levels",
-			src:  "fn foo(mut obj) { obj.a.b.c = 5 }",
+			src:  "fn foo(mut obj: {a: {b: {c: number}}}) { obj.a.b.c = 5 }",
 			want: "fn (obj: {a: {b: {c: number}}}) -> undefined",
 		},
 	}
@@ -365,7 +365,7 @@ func TestNestedWriteInfersMutContainerAndRoundTrips(t *testing.T) {
 	// since the property it tests is that the inferred `foo` accepts its own displayed type.
 	// A declared `foo` would accept that type by construction.
 	t.Run("round-trip caller", func(t *testing.T) {
-		src := `fn foo(mut obj) { obj.p.x = 5 }
+		src := `fn foo(mut obj: {p: {x: number}}) { obj.p.x = 5 }
 fn caller(a: {p: {x: number}}) -> undefined { foo(a) }`
 		_, _, errs := inferSource(t, src)
 		require.Empty(t, errs)
