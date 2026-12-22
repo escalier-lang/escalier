@@ -618,6 +618,7 @@ func TestEscapingClosureCapture(t *testing.T) {
 		},
 		// The type of r is unknown when the closure over it is written, so sink cannot keep that
 		// closure, even beside one whose borrow it could keep.
+		// TODO(#2969): pin r with lifetime `'static` and accept the store.
 		"StoreOfAClosureOverAnUnsettledLocalRejected": {
 			src: `
 				var sink: 'static fn () -> undefined = fn () {}
