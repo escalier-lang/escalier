@@ -31,7 +31,7 @@ most:
 
 Each section describes the behaviour Escalier should have. Every rule ends with
 its status. "Implemented" means the compiler on `main` follows the rule. "To do"
-names the issue that tracks the work, or says that no issue tracks it yet.
+names the issue that tracks the work.
 
 ## 2. Escalier packages
 
@@ -251,7 +251,7 @@ the namespace the reference is written in, then each enclosing namespace, and a
 qualified reference such as `ro.Items` resolves. Implemented.
 
 A readonly collection in an interface field is borrowed the same way as a
-readonly return. To do, with no issue yet.
+readonly return. To do, issue #2320.
 
 `val mut m = d.make()` on a borrowed result is reported at the binding, since a
 borrow's mutability belongs to its type and the `mut` has no effect. To do,
@@ -369,9 +369,9 @@ A borrowed return is tied to the parameter it may borrow from. Otherwise it is
   lifetime parameter shared with that parameter. Implemented, PR #2365.
 - A return whose type matches an array parameter's element type aliases that
   parameter. `first<T>(xs: readonly T[]): T` returns a borrow tied to `xs`. To
-  do, with no issue yet. Phase 12 of `planning/lifetimes/implementation_plan.md`
+  do, issue #2964. Phase 12 of `planning/lifetimes/implementation_plan.md`
   lists the rules.
-- A method that returns `this` aliases its receiver. To do, with no issue yet.
+- A method that returns `this` aliases its receiver. To do, issue #2965.
 
 ### 3.6 Overrides
 
@@ -449,7 +449,7 @@ misjudges a standard-library function affects every Escalier program.
 A property or a function that returns state the runtime holds is a `'static`
 borrow, marked by an overlay. An overlay is the override mechanism in
 `internal/dts_to_esc/overlay.go` that the generator already applies. To do,
-with no issue yet. These are the cases:
+issue #2966. These are the cases:
 
 - `navigator.languages`, a readonly property the browser holds.
 - `node.childNodes`, a `NodeList` that changes as the document changes.
@@ -506,5 +506,9 @@ after regenerating, so snapshots and fixtures stay in sync.
   borrow type.
 - PR #2365: applies the value-type and uncertain-answer defaults in the declaration
   converter.
+- Issue #2320: a readonly collection in an npm interface field can be pushed onto.
 - Issue #2573 and issue #2574: marking callbacks a callee keeps as `'static fn`.
+- Issue #2964: tie a `.d.ts` return of an array's element type to that array parameter.
+- Issue #2965: tie a `.d.ts` method that returns `this` to its receiver.
+- Issue #2966: mark standard-library values the runtime holds as `'static` borrows.
 - Issue #577 and issue #500: receiver mutability for `.d.ts` methods.
