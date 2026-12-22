@@ -666,6 +666,14 @@ func (c *checker) resolveStaticSlots() {
 		msg  string
 	}
 	reported := set.NewSet[diagnostic]()
+	if len(reqs) > 0 {
+		// An earlier call may have reported the same error, so its reports are read back.
+		for _, e := range c.errs {
+			if kept, ok := e.(*FuncKeptForStaticError); ok {
+				reported.Add(diagnostic{kept.Span(), kept.Message()})
+			}
+		}
+	}
 	for _, req := range reqs {
 		src := c.funcLtSources(req.sub.Lt)
 		src.closures = slices.DeleteFunc(src.closures, c.closureSettled)

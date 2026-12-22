@@ -335,11 +335,12 @@ func (c *checker) dropDiagnosticsSince(mark diagnosticMark) {
 }
 
 // trialAndCommit tries each index in order, running its trial under a fresh child probe.
-// The first trial that fits, with no fatal error and no 'static-slot requirement, wins. Its bound mutations commit, and
-// the method returns (true, winIdx, winErrs, nil), where winIdx is the winning member's
-// index and winErrs holds any warnings the winning trial produced. Every losing trial
-// rolls back, so it leaves no bound behind. A warning does not count as failure, so a
-// branch that succeeds while emitting one still wins. hasHardError draws that line.
+// The first trial that fits, with no fatal error and no 'static-slot requirement, wins. Its
+// bound mutations commit, and the method returns (true, winIdx, winErrs, nil), where winIdx
+// is the winning member's index and winErrs holds any warnings the winning trial produced.
+// Every losing trial rolls back, so it leaves no bound behind. A warning does not count as
+// failure, so a branch that succeeds while emitting one still wins. hasHardError draws that
+// line.
 //
 // When no trial wins, the method returns false with winIdx -1 and each trial's result in
 // trial order. The caller decides what to do with them. It can promote a shared failure or
@@ -465,8 +466,9 @@ func capturedBound(v *soltype.TypeVarType) soltype.Type {
 
 // trialUnderProbe trials `sub <: super` under a discard-only probe and returns
 // the trial's errors and 'static-slot requirements, leaving no bound behind.
-// fits on the result says whether it succeeded. The seen-set starts fresh and the mut context at false, so the
-// trial is a self-contained covariant read check.
+// fits on the result says whether it succeeded. The seen-set starts fresh and
+// the mut context at false, so the trial is a self-contained covariant read
+// check.
 func (c *Context) trialUnderProbe(sub, super soltype.Type) trialResult {
 	return c.trialUnderProbeSeen(sub, super, newSeenPairs())
 }
