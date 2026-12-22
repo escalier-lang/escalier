@@ -1,5 +1,23 @@
 # @escalier/cli
 
+## 0.1.2
+
+### Patch Changes
+
+- a727348: `&obj.a`, where the field `a` holds a borrow, borrows the field's referent instead of the borrow itself. A written return type such as `-> &'a T` now accepts it, as the inferred signature said it would. A `&mut obj.a` through an immutable borrow in `a` reports an error.
+- 0f5e5f5: End the `building: <pkg>` line before printing the package's errors, so each error starts on a line of its own instead of running on from the package path.
+- 73a1a94: An unannotated closure parameter takes its type from the function type the closure flows into before its body is checked. The contexts are a call argument, the initializer of an annotated binding, a store into a typed field or element, and the return of a function with a written return type. `Object.keys(p).map(fn (k, ...) { return p[k] })` now infers `Array<number>`, and a body that moves out of a borrowed parameter reports the error at the move. An overloaded callee types the parameter only when every arm that accepts the call agrees on its type.
+
+  A union field read through a borrow now borrows each object member, so `x.inner` with `inner: Box | null` reads as `&Box | null` and cannot fill an owned slot.
+
+- 5e28529: A module-level function or method may write `_` in its signature only in its error type, as in `throws _`, `throws Array<_>` or `Promise<T, _>`. A `_` anywhere else reports an error that suggests the inferred type to write, and an error-type `_` that infers a type holding a lifetime is rejected.
+- 8545c36: Indexing a type parameter `T` by a key whose type is bounded by `keyof T` infers the indexed-access type `T[K]`, so `fn pick<T, K: keyof T>(item: T, key: K) { return item[key] }` returns `T[K]`. A call such as `pick({name: "a", id: 1}, "name")` checks the key against the argument and has type `"a"`.
+- d7a446f: A closure parameter with no annotation now needs its context to supply a type. The context can be a call argument, an annotated binding, a store into a typed field, or the return of a function with a written return type. A parameter with neither reports `parameter 'p' has no type, and nothing the closure flows into supplies one`.
+- 2ec60df: A `&mut` borrow can be stored into a module-level `&mut` binding. With `declare var sink: &mut {x: number}`, both `sink = &mut p` for a local `val mut p` and `sink = m` for a parameter `m: &'static mut {x: number}` check, and the source can still be written afterwards. A `&` borrow stored into such a binding is still rejected, and the error points at the source's type.
+- 899cd96: A `mut` binding in a destructuring pattern no longer keeps `undefined` in its type when its default fills that case in, and it keeps the literal members of a union it widens.
+- 2f2b30f: `Object.keys` takes its argument through an immutable borrow, so an immutable binding is accepted. On an exact object such as `{x: number, y: number}` it returns `Array<"x" | "y">`, and on an inexact object it returns `Array<string>`.
+- e912f2b: A function written to return a recursive alias that no finite value inhabits, such as `type Next = {next: Next}`, reports that a call to it never returns. This is the same report a function gets when its return type is inferred without a base case.
+
 ## 0.1.1
 
 ### Patch Changes
