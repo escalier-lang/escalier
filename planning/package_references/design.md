@@ -323,9 +323,14 @@ first rule below that gives an answer decides:
 4. A reference type whose every reachable slot is `readonly` or a value type is
    an immutable borrow, under I1. `Readonly<{a: number}>` becomes
    `&Readonly<{a: number}>`. Implemented for object types. `readonly number[]`
-   becomes `&Array<number>`. To do, issue #2222. A `readonly T[]` whose elements hold
-   writable slots stays a mutable borrow, since an immutable borrow would forbid
-   writes TypeScript allows.
+   becomes `&Array<number>`. To do, issue #2222.
+   A `readonly T[]` whose elements hold writable slots becomes
+   `&Array<&mut T>`. The outer `&` freezes the array's slots and each element
+   stays writable, which is what TypeScript's `readonly` allows.
+   `readonly Todo[]` becomes `&Array<&mut Todo>`, and a caller passes
+   `&mut todos`. A `&mut Array<T>` coerces to `&Array<&mut T>`, since the
+   mutable borrow already grants writes to every element. A `&Array<T>` does
+   not, since an immutable borrow freezes the elements too. To do, issue #2967.
 5. A function or method name that says the callee keeps its argument makes the
    parameter owned. The names are `register`, `add`, `set`, `push`, `append`,
    `insert`, `subscribe` and `on`. Owned is the form under which the caller
@@ -518,6 +523,7 @@ after regenerating, so snapshots and fixtures stay in sync.
 - PR #2365: applies the value-type and uncertain-answer defaults in the declaration
   converter.
 - Issue #2320: a readonly collection in an npm interface field can be pushed onto.
+- Issue #2967: pass `&mut Array<T>` where `&Array<&mut T>` is expected.
 - Issue #2573 and issue #2574: marking callbacks a callee keeps as `'static fn`.
 - Issue #2964: tie a `.d.ts` return of an array's element type to that array parameter.
 - Issue #2965: tie a `.d.ts` method that returns `this` to its receiver.
