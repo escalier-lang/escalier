@@ -110,6 +110,9 @@ type Namespace struct {
 	// hold it. `import "std:console"` binds `console` to the value its namespace
 	// exports as `console`, so that namespace sets AsValueName to "console".
 	AsValueName string
+	// ExportAssigned is true for the surface of a package that writes
+	// `export = X`, whose default import reads the whole surface as X.
+	ExportAssigned bool
 }
 
 // holdsMember reports whether ns answers a member read of name itself, with a nested
