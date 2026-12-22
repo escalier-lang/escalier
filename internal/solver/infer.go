@@ -188,6 +188,11 @@ type checker struct {
 	// receiver and a single signature.
 	methodSelfParams map[ast.Node]*soltype.FuncParam
 
+	// methodValueSelfs maps a member-access node to the `self` receiver of the instance method
+	// it reads, which is the first signature's for an overloaded method. bindMethodValue reads
+	// it to tell whether calling the method writes or consumes the receiver.
+	methodValueSelfs map[ast.Node]*soltype.FuncParam
+
 	// declLifetimes maps each lifetime name the enclosing declaration binds to the variable
 	// its parameter carries. A class and a type alias both quantify lifetimes, and a
 	// signature nested in either may write `&'a` with no clause of its own, so inferFunc and

@@ -1767,6 +1767,11 @@ how the lifetime is written, elided, inferred, and checked:
    - A write through a capture, or an assignment to a captured `var`, borrows it
      mutably.
    - A call of a captured function holds that function's borrows.
+   - A captured borrow, or a value that holds one, passes its lifetime on. That
+     lifetime must outlive the closure's.
+
+   A method read off a receiver without being called, as in `val g = v.get`,
+   holds its receiver as the closure `fn () { return v.get() }` would.
 
    A closure that borrows nothing is `'static`. There is no capture syntax
    other than `move fn` in rule 6.
@@ -1922,20 +1927,6 @@ These gaps remain:
 - A borrow of a local passed directly to a `'static` parameter, as
   `keepRef(&cfg)` with `keepRef(p: &'static {msg: string})`, is accepted.
   [#2584](https://github.com/escalier-lang/escalier/issues/2584) tracks it.
-- A function value's lifetime ignores a `&` borrow it holds.
-  [#2565](https://github.com/escalier-lang/escalier/issues/2565) tracks the
-  cases. A returned closure that captures a `&` parameter is not tied to that
-  parameter. A method value read off a borrowed receiver has no lifetime, so
-  with `v: &View`, `sink = v.get` is accepted where
-  `sink = fn () { return v.get() }` is rejected. Section 4 of the issue covers
-  this case.
-- A constructor parameter written with no lifetime that the constructor stores
-  into an `'a` field gets its own lifetime `'b`, with the bound `'b: 'a`. So
-  `Keyed<'a>` with `constructor(&mut self, key: fn () -> undefined)` renders
-  as `new <'a, 'b: 'a>(key: 'b fn () -> undefined) -> Keyed<'a>`. A caller's
-  check that a call may run the retained function compares lifetimes by
-  identity and does not follow `'b: 'a`, so it misses the conflict. Section 2
-  of #2565 covers it.
 - A closure that moves out a capture can be called twice once it crosses a
   function boundary, as D2 states.
   [#2581](https://github.com/escalier-lang/escalier/issues/2581) tracks it.

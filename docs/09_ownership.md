@@ -411,6 +411,27 @@ A returned closure takes the locals it captures, so it holds no borrow once it
 is returned. `fn mk() { val o = {x: 1}; return fn () { return o.x } }` returns a
 `fn () -> 1` that fits a `'static` slot.
 
+A closure that captures a borrow from outside the body holds that borrow, so
+returning the closure ties the result to the borrow's lifetime. A method read
+off a borrowed receiver without being called holds the receiver in the same way.
+The caller cannot move the value while the result is in use:
+
+```esc
+class View { x: number, get(&self) -> number { return self.x } }
+
+fn reader(v: &View) { return fn () { return v.x } }
+// reader: fn <'a>(v: &'a View) -> 'a fn () -> number
+fn getter(v: &View) { return v.get }
+// getter: fn <'a>(v: &'a View) -> 'a fn () -> number
+
+fn go() {
+    val v = View(1)
+    val h = reader(&v)
+    val w = v           // ERROR: cannot move 'v' while it is borrowed
+    h()
+}
+```
+
 Callback parameters of a `.d.ts` declaration convert to `fn` with no lifetime,
 since the declaration cannot say whether the callee keeps the callback. So
 `forEach(callbackfn: (value: T) => void)` reads as
@@ -733,10 +754,6 @@ Specified above but not yet enforced:
   `o: {cb: fn () -> undefined}` or a member of a union, gets a lifetime that ends
   with the call, but the body may keep it past the call unreported. So may a
   parameter bound by a destructuring pattern.
-- **Closures over a borrowed parameter**
-  ([#2565](https://github.com/escalier-lang/escalier/issues/2565)). A closure
-  that captures `p: &'p T` borrows it, but its lifetime is not tied to `'p`, so
-  a returned one does not keep `p` borrowed.
 - **Function slots inferred from a closure that borrows nothing.** An
   unannotated `var`, or an object literal's field, that starts with such a
   closure takes its type, which holds no borrow. Assigning a closure that
