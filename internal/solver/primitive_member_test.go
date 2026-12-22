@@ -77,7 +77,7 @@ func TestPrimitiveMemberReadsWrapper(t *testing.T) {
 		{
 			// `apply`'s parameter types `n` as `number` before the body is checked, so the
 			// read finds `toFixed` through `Number`.
-			name: "CallbackReceiverSolvedAfterRead",
+			name: "CallbackReceiverTypedByCallee",
 			src: `
 				declare fn apply(f: fn (x: number) -> string) -> string
 				val r = apply(fn (n) { return n.toFixed(2) })
