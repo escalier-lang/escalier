@@ -275,8 +275,8 @@ safe.
 These signals are listed from strongest to weakest:
 
 1. An explicit annotation. A per-package override file, or a JSDoc tag in the
-   `.d.ts`, states the answer. This is the only signal that can make a getter
-   or a property owned.
+   `.d.ts`, states the answer. Only this signal and signal 2 can make a getter or
+   a property owned.
 2. The package's JavaScript. When the package ships its source, an analysis
    of the function body can see whether each return builds a new collection,
    such as an array literal or the result of `map` or `slice`, or returns
