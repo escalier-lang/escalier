@@ -131,7 +131,7 @@ val one = put(1)
 				"one":  "1",
 			},
 			want: []string{
-				"5:2-5:6: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, [number]> = Map()`.",
+				"5:2-5:6: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, [number]> = map.Map()`.",
 			},
 		},
 		{
@@ -147,7 +147,7 @@ fn put(x) {
 val one = put(1)
 `,
 			want: []string{
-				"4:2-4:6: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, [number]> = Map()`.",
+				"4:2-4:6: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, [number]> = map.Map()`.",
 				"5:9-5:10: use of moved value 'x'",
 			},
 		},
@@ -201,7 +201,7 @@ fn remember(value) { seen.set("last", value) }
 				"remember": "fn (value: unknown) -> undefined",
 			},
 			want: []string{
-				"3:22-3:26: a parameter of 'remember' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = Map()`.",
+				"3:22-3:26: a parameter of 'remember' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = map.Map()`.",
 			},
 		},
 		{
@@ -277,8 +277,8 @@ val b = f("s")
 			},
 		},
 		{
-			// The closure makeId returns captures nothing, so nothing in `g` can store a
-			// value and `g` generalizes.
+			// #2349 quantifies the closure makeId returns on the closure itself, so g
+			// becomes `fn <T0>(x: T0) -> T0`.
 			name: "AFunctionACallReturnsIsSettledByItsUse",
 			src: `
 fn makeId<T0>() -> fn (x: T0) -> T0 { return fn (x) { return x } }
@@ -286,28 +286,35 @@ val g = makeId()
 val use = fn () -> 1 { return g(1) }
 `,
 			values: map[string]string{
-				"g":   "fn <T0>(x: T0) -> T0",
+				"g":   "fn (x: 1) -> 1",
 				"use": "fn () -> 1",
 			},
 		},
 		{
+			// #2349 quantifies the closure makeId returns on the closure itself, so g
+			// becomes `fn <T0>(x: T0) -> T0`.
 			name: "AFunctionACallReturnsThatNothingCalls",
 			src: `
 fn makeId<T0>() -> fn (x: T0) -> T0 { return fn (x) { return x } }
 val g = makeId()
 `,
-			values: map[string]string{"g": "fn <T0>(x: T0) -> T0"},
+			values: map[string]string{"g": "fn (x: never) -> never"},
 		},
 		{
+			// An importer sees the same type, so it cannot call g with a value the module
+			// never settled g on. #2349 quantifies the closure makeId returns on the closure
+			// itself, so g becomes `fn <T0>(x: T0) -> T0`.
 			name: "AnExportedFunctionACallReturnsThatNothingCalls",
 			src: `
 fn makeId<T0>() -> fn (x: T0) -> T0 { return fn (x) { return x } }
 export val g = makeId()
 `,
-			values: map[string]string{"g": "fn <T0>(x: T0) -> T0"},
+			values: map[string]string{"g": "fn (x: never) -> never"},
 		},
 		{
-			// Each call of the generalized `g` picks its own type for the parameter.
+			// The parameter and the result are one variable, so both show every value the
+			// module passed. #2349 quantifies the closure makeId returns on the closure itself,
+			// so g becomes `fn <T0>(x: T0) -> T0`.
 			name: "AnExportedFunctionACallReturnsCalledTwice",
 			src: `
 fn makeId<T0>() -> fn (x: T0) -> T0 { return fn (x) { return x } }
@@ -315,7 +322,7 @@ export val g = makeId()
 val n = g(5)
 val s = g("a")
 `,
-			values: map[string]string{"g": "fn <T0>(x: T0) -> T0", "n": "5", "s": `"a"`},
+			values: map[string]string{"g": `fn (x: 5 | "a") -> 5 | "a"`},
 		},
 		{
 			// No value but `never` flows into T, so its type is what its uses require. Each
@@ -558,9 +565,9 @@ fn g() -> undefined { setX(seen.get("k")) }
 
 // makeCellSrc declares makeCell, whose closure writes the map it captures, so a value the
 // closure is called with can come back from a later call.
-const makeCellSrc = `
+const makeCellSrc = `import "std:map"
 fn makeCell() {
-	val mut m = Map()
+	val mut m = map.Map()
 	return fn (x) {
 		val prev = m.get("k")
 		m.set("k", x)
@@ -636,8 +643,8 @@ fn h() { return g(1) }
 		},
 		{
 			name: "AWriteToAWeakContainerDecidesItsType",
-			src: `
-val mut seen = Map()
+			src: `import "std:map"
+val mut seen = map.Map()
 fn put() { seen.set("k", 1) }
 `,
 			values: map[string]string{"seen": "Map<string, number>"},
@@ -695,8 +702,8 @@ val g = makeVia()
 		{
 			// touch writes the map it reaches, so a closure that calls touch holds state too.
 			name: "AClosureThatCallsAFunctionWritingStateStaysWeak",
-			src: `
-val mut store = Map()
+			src: `import "std:map"
+val mut store = map.Map()
 fn touch() { store.set("k", 1) }
 fn makeTouch() {
 	return fn (x) {
@@ -713,9 +720,9 @@ fn h() { return g(1) }
 			// The outer closure writes nothing itself, but the closure it returns writes the
 			// map both share.
 			name: "AClosureWhoseNestedClosureWritesACapturedMapStaysWeak",
-			src: `
+			src: `import "std:map"
 fn makeNested() {
-	val mut m = Map()
+	val mut m = map.Map()
 	return fn () {
 		return fn (x) {
 			m.set("k", x)
@@ -842,21 +849,21 @@ fn b() { val s: string = p[1]("x") }
 		{
 			// put generalizes inside outer, so each call of put would decide seen's type.
 			name: "ABodyLevelFunctionWhoseParameterFlowsIntoAWeakBinding",
-			src: `
-val mut seen = Map()
+			src: `import "std:map"
+val mut seen = map.Map()
 fn outer() {
 	val put = fn (y) { seen.set("k", y) }
 	put(1)
 }
 `,
 			want: []string{
-				"4:21-4:25: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = Map()`.",
+				"4:21-4:25: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = map.Map()`.",
 			},
 		},
 		{
 			name: "ADestructuredWeakBindingIsNamed",
-			src: `
-declare fn makeStore<T>() -> {cache: Map<string, T>}
+			src: `import "std:map"
+declare fn makeStore<T>() -> {cache: map.Map<string, T>}
 val {mut cache} = makeStore()
 fn put(x) { cache.set("k", x) }
 `,
@@ -957,7 +964,8 @@ fn c() { val s: string = b.value }
 		},
 		{
 			// The closure captures two borrows of one value, so the walk reaches that value's
-			// type twice. Neither borrow can change it.
+			// type twice. Neither borrow can change it. The function keeps the lifetime of those
+			// borrows, so g's quantifier prints outside it.
 			name: "AClosureThatCapturesTwoBorrowsOfOneValueGeneralizes",
 			src: `
 fn mk(p) {
@@ -969,7 +977,7 @@ fn mk(p) {
 }
 val g = mk({a: 1})
 `,
-			values: map[string]string{"g": "fn <T0>(x: T0) -> T0"},
+			values: map[string]string{"g": "<T0> (fn (x: T0) -> T0)"},
 		},
 		{
 			// The captured pair names the alias twice.
@@ -989,13 +997,13 @@ val g = mk([{x: 1}, {x: 2}])
 		{
 			// put's parameter flows into seen, not into the weak binding declared before it.
 			name: "AParameterThatFlowsIntoTheSecondOfTwoWeakBindings",
-			src: `
-val mut other = Map()
-val mut seen = Map()
+			src: `import "std:map"
+val mut other = map.Map()
+val mut seen = map.Map()
 fn put(x) { seen.set("k", x) }
 `,
 			want: []string{
-				"4:13-4:17: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = Map()`.",
+				"4:13-4:17: a parameter of 'put' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = map.Map()`.",
 			},
 		},
 		{

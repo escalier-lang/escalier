@@ -574,7 +574,7 @@ func TestReadThroughBorrowParamKeepsBorrow(t *testing.T) {
 // destination's type leaves ownership open. Each case declares `remember` and a caller `go`.
 // A parameter the body never writes infers as a `'static` borrow, and one the body writes, or
 // one the destination's type makes owned, stays owned and moves the caller's argument. A
-// parameter stored in the weak `val mut seen = Map()` also reports that seen needs a written
+// parameter stored in the weak `val mut seen = map.Map()` also reports that seen needs a written
 // type, and remember's calls then leave seen's types undecided.
 func TestInferOpenEscapeParam(t *testing.T) {
 	tests := []struct {
@@ -796,8 +796,8 @@ func TestInferOpenEscapeParamRendering(t *testing.T) {
 	}{
 		{
 			name: "ReadOnlyIsStaticBorrow",
-			src: `
-				val mut seen = Map()
+			src: `import "std:map"
+				val mut seen = map.Map()
 				fn remember(value) { seen.set("last", value) }
 				fn go() -> number {
 					val opts = {retries: 3}
@@ -810,8 +810,8 @@ func TestInferOpenEscapeParamRendering(t *testing.T) {
 		},
 		{
 			name: "ValueTypeArgumentsCopy",
-			src: `
-				val mut seen = Map()
+			src: `import "std:map"
+				val mut seen = map.Map()
 				fn remember(key, value) { seen.set(key, value) }
 				fn go() -> number {
 					val k = "a"
@@ -837,5 +837,5 @@ func TestInferOpenEscapeParamRendering(t *testing.T) {
 // span. key is the key type the error's example annotation shows.
 func rememberIntoSeen(span, key string) string {
 	return span + ": a parameter of 'remember' flows into 'seen', whose type is not known yet. " +
-		"Write the type of 'seen', as in `val mut seen: Map<" + key + ", number> = Map()`."
+		"Write the type of 'seen', as in `val mut seen: Map<" + key + ", number> = map.Map()`."
 }

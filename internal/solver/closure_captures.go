@@ -372,25 +372,33 @@ func (c *checker) isFrameLifetime(lt soltype.Lifetime) bool {
 	return true
 }
 
-// noteFrameClosureRead adds the lifetime of t, the value a read of b resolved to, to
-// the current body's frameClosures when b holds a closure whose lifetime is already there.
-// Reading a generalized binding copies its type with fresh lifetimes, and the copy is the same
-// closure.
-func (c *checker) noteFrameClosureRead(b ValueBinding, t soltype.Type) {
-	if c.fn == nil || c.fn.frameClosures == nil || len(b.Schemes) != 1 {
+// noteFrameClosureRead adds to the current body's frameClosures the lifetime of each function
+// in t, the value a read of a binding resolved to, whose lifetime copies one already there.
+// Reading a generalized binding copies its type with fresh lifetimes, and each copy is the same
+// closure. t is read through the lower bounds of its variables, so a read of
+// `val h = if c { a } else { b }` adds the copies of both closures.
+func (c *checker) noteFrameClosureRead(t soltype.Type) {
+	if c.fn == nil || c.fn.frameClosures == nil {
 		return
 	}
-	held, isFn := schemeBody(b.Schemes[0]).(*soltype.FuncType)
-	if !isFn {
-		return
-	}
-	heldLt, isVar := held.Lt.(*soltype.LifetimeVar)
-	if !isVar || !c.fn.frameClosures.Contains(heldLt) {
-		return
-	}
-	if read, isFn := t.(*soltype.FuncType); isFn {
-		if readLt, isVar := read.Lt.(*soltype.LifetimeVar); isVar {
-			c.fn.frameClosures.Add(readLt)
+	seen := set.NewSet[*soltype.TypeVarType]()
+	pending := []soltype.Type{t}
+	for len(pending) > 0 {
+		cur := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		switch cur := cur.(type) {
+		case *soltype.TypeVarType:
+			if !seen.Contains(cur) {
+				seen.Add(cur)
+				pending = append(pending, cur.LowerBounds...)
+			}
+		case *soltype.UnionType:
+			pending = append(pending, cur.Types...)
+		case *soltype.FuncType:
+			lt, isVar := cur.Lt.(*soltype.LifetimeVar)
+			if isVar && slices.ContainsFunc(c.ctx.ltCopies[lt], c.fn.frameClosures.Contains) {
+				c.fn.frameClosures.Add(lt)
+			}
 		}
 	}
 }

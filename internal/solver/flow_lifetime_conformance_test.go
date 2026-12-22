@@ -283,8 +283,8 @@ func TestFlowLifetimeEscapingReadOnlyParam(t *testing.T) {
 		// after the call.
 		{
 			name: "D9/ReadOnlyEscapeIsStaticBorrow",
-			src: `
-				val mut seen = Map()
+			src: `import "std:map"
+				val mut seen = map.Map()
 
 				fn remember(value) { seen.set("last", value) }
 
@@ -299,7 +299,7 @@ func TestFlowLifetimeEscapingReadOnlyParam(t *testing.T) {
 				"seen":     "Map<string, never>",
 			},
 			want: []string{
-				"4:26-4:30: a parameter of 'remember' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = Map()`.",
+				"4:26-4:30: a parameter of 'remember' flows into 'seen', whose type is not known yet. Write the type of 'seen', as in `val mut seen: Map<string, number> = map.Map()`.",
 			},
 		},
 	})

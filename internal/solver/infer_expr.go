@@ -478,7 +478,7 @@ func (c *checker) resolveIdentPath(scope *Scope, lvl int, e *ast.IdentExpr, objP
 		t := c.bindingValue(lvl, b)
 		c.noteOuterRead(e, t)
 		c.noteCallOnlyRead(e, t)
-		c.noteFrameClosureRead(b, t)
+		c.noteFrameClosureRead(t)
 		// A binding of the component being inferred may turn out weak once the component is.
 		if (b.Weak && b.ModuleLevel) || c.isPendingBinding(b) {
 			c.weakReads = append(c.weakReads, e)
