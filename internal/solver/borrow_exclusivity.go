@@ -386,8 +386,8 @@ func borrowOperator(mut bool) string {
 // read too.
 func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 	if index, isIndex := src.(*ast.IndexExpr); isIndex {
-		mut, lent := c.lentElements[index]
-		return mut, lent
+		read := c.elementReads[index]
+		return read.mut, read.lent
 	}
 	member, isMember := src.(*ast.MemberExpr)
 	if !isMember || member.Prop == nil {

@@ -1861,29 +1861,44 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 		}
 	}
 	if !e.Mut {
-		return c.wrapBorrow(e, lvl, c.wholeElementBorrow(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg)), false)
+		sub, absent := c.borrowedElement(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg))
+		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), absent)
 	}
 	// A `&mut` borrow mutates what it borrows, so an owned layer of a binding needs a `mut`
 	// binding, which ownedMutation checks. The borrow then lends exactly the operand's
 	// own shape, so nothing is left to constrain.
 	sub, place := c.inferPlace(scope, lvl, e.Arg)
-	sub = c.wholeElementBorrow(lvl, e.Arg, sub)
-	return c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place))
+	sub, absent := c.borrowedElement(lvl, e.Arg, sub)
+	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), absent)
 }
 
-// wholeElementBorrow returns t, the type of the read arg, as one borrow of the whole element
-// when arg lends an element typed as a union. A read of `arr[0]` off
-// `arr: &'a Array<{x: number} | string>` yields `&'a {x: number} | string`, and this returns
-// `&'a ({x: number} | string)`. The borrow is `&mut` when every borrow in t is. Any other t is
-// returned as it is.
-func (c *checker) wholeElementBorrow(lvl int, arg ast.Expr, t soltype.Type) soltype.Type {
+// borrowedElement returns what `&arg` or `&mut arg` borrows when arg reads an element, where t
+// is the type of the read.
+//
+// A read that may find no element has its `undefined` removed, and mayBeAbsent is true. The
+// caller adds it back beside the borrow. A read that yields only value types keeps it.
+//
+// A lent element typed as a union is returned as one borrow of the whole element. A read of
+// `arr[0]` off `arr: &'a Array<{x: number} | string>` yields `&'a {x: number} | string`, and
+// this returns `&'a ({x: number} | string)`. The borrow is `&mut` when every borrow in t is.
+//
+// Any other t is returned as it is.
+func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem soltype.Type, mayBeAbsent bool) {
 	index, isIndex := arg.(*ast.IndexExpr)
-	u, isUnion := t.(*soltype.UnionType)
-	if !isIndex || !isUnion {
-		return t
+	if !isIndex {
+		return t, false
 	}
-	if _, lent := c.lentElements[index]; !lent {
-		return t
+	read := c.elementReads[index]
+	if u, isUnion := t.(*soltype.UnionType); isUnion && read.mayBeAbsent && !c.holdsValueType(t) {
+		present := slices.DeleteFunc(slices.Clone(u.Types), func(m soltype.Type) bool {
+			_, isUndefined := m.(*soltype.UndefinedType)
+			return isUndefined
+		})
+		t, mayBeAbsent = newUnion(nil, present), true
+	}
+	u, isUnion := t.(*soltype.UnionType)
+	if !isUnion || !read.lent {
+		return t, mayBeAbsent
 	}
 	mut := true
 	var lts []soltype.Lifetime
@@ -1895,9 +1910,20 @@ func (c *checker) wholeElementBorrow(lvl int, arg ast.Expr, t soltype.Type) solt
 	}
 	inner, ok := peelBorrows(t).(soltype.RefInner)
 	if !ok {
-		return t
+		return t, mayBeAbsent
 	}
-	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}
+	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, mayBeAbsent
+}
+
+// orUndefined returns borrow, the type of the borrow expression e, joined with `undefined` when
+// mayBeAbsent is set, and records the result on e.
+func (c *checker) orUndefined(e *ast.BorrowExpr, borrow soltype.Type, mayBeAbsent bool) soltype.Type {
+	if !mayBeAbsent {
+		return borrow
+	}
+	t := newUnion(nil, []soltype.Type{borrow, &soltype.UndefinedType{}})
+	c.recordType(e, t)
+	return t
 }
 
 // wrapBorrow wraps an already-typed operand in a `&` or `&mut` borrow, the
@@ -4849,15 +4875,16 @@ func (c *checker) readsByPosition(recv soltype.Type) bool {
 // key is within `keyof T`, and is unsupported otherwise.
 func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type, objPos bool) pathResult {
 	lender := recv
-	// A variadic tuple fixes the type at a position only within its prefix. Any other
-	// index reads one of the values the tuple may hold, so it reads off `Array` of them.
+	// A literal position of a variadic tuple reads the values that position may hold. Any
+	// other index may land anywhere, so it reads off `Array` of every value the tuple holds.
 	if key, ok := c.boundValueType(c.info.TypeOf(e.Index)); ok {
 		if shape, ok := c.ctx.variadicShape(recv); ok {
-			if i, inPrefix := prefixPosition(key, len(shape.prefix)); inPrefix {
+			if i, isPos := literalPosition(key); isPos {
 				if !objPos {
 					c.emitMemberRead(e)
 				}
-				return pathResult{value: c.recordElementRead(lvl, e, shape.prefix[i], key, lender)}
+				elem, mayBeAbsent := shape.at(i)
+				return pathResult{value: c.recordElementRead(lvl, e, elem, key, lender, mayBeAbsent)}
 			}
 		}
 	}
@@ -4884,7 +4911,7 @@ func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type,
 	if !objPos {
 		c.emitMemberRead(e)
 	}
-	return pathResult{value: c.recordElementRead(lvl, e, reduced, access.Index, lender)}
+	return pathResult{value: c.recordElementRead(lvl, e, reduced, access.Index, lender, c.readsSignature(access))}
 }
 
 // elementRead returns the value a read of an element typed elem yields off the receiver recv,
@@ -4968,18 +4995,44 @@ func (c *checker) namesGetter(target, key soltype.Type) bool {
 	return isGetter
 }
 
-// recordElementRead types the index read e as elementRead does, records the type on e, and
-// notes a lent element in lentElements.
-func (c *checker) recordElementRead(lvl int, e *ast.IndexExpr, elem, key, recv soltype.Type) soltype.Type {
-	value, lent, mut := c.elementRead(elem, key, recv, lvl)
-	// A body may be inferred more than once, and an earlier pass may have lent the element.
-	delete(c.lentElements, e)
-	if lent {
-		if c.lentElements == nil {
-			c.lentElements = map[*ast.IndexExpr]bool{}
-		}
-		c.lentElements[e] = mut
+// readsSignature reports whether access reads an object through its index signature, whose
+// key may be absent.
+func (c *checker) readsSignature(access *soltype.IndexType) bool {
+	obj, isObj := c.memberCarrier(access.Target).(*soltype.ObjectType)
+	if !isObj {
+		return false
 	}
+	if name, ok := c.ctx.keyMemberName(access.Index); ok {
+		if _, declared := obj.Member(name); declared {
+			return false
+		}
+	}
+	_, found := c.ctx.indexSignatureFor(obj, access.Index, newSeenPairs())
+	return found
+}
+
+// elementReadInfo describes one index read of an element.
+type elementReadInfo struct {
+	// lent says the read yields a borrow of an element its receiver owns.
+	lent bool
+	// mut says every borrow a lent read yields is `&mut`.
+	mut bool
+	// mayBeAbsent says the receiver may hold no element at the key, so the read may yield an
+	// `undefined` that no element holds.
+	mayBeAbsent bool
+}
+
+// recordElementRead types the index read e as elementRead does and records its type and its
+// elementReadInfo. A read that may find no element also yields `undefined`.
+func (c *checker) recordElementRead(lvl int, e *ast.IndexExpr, elem, key, recv soltype.Type, mayBeAbsent bool) soltype.Type {
+	value, lent, mut := c.elementRead(elem, key, recv, lvl)
+	if mayBeAbsent {
+		value = newUnion(nil, []soltype.Type{value, &soltype.UndefinedType{}})
+	}
+	if c.elementReads == nil {
+		c.elementReads = map[*ast.IndexExpr]elementReadInfo{}
+	}
+	c.elementReads[e] = elementReadInfo{lent: lent, mut: mut, mayBeAbsent: mayBeAbsent}
 	c.recordType(e, value)
 	return value
 }

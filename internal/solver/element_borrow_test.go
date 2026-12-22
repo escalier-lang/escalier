@@ -40,11 +40,28 @@ func TestElementBorrowSignature(t *testing.T) {
 		},
 		"VariadicTupleRest": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>]) { return &t[3] }",
-			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>]) -> &'a ({x: number} | {y: number})",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>]) -> &'a {y: number} | undefined",
+		},
+		// Position 1 always exists, and holds the suffix value when the middle is empty.
+		"VariadicTupleSuffix": {
+			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>, {z: number}]) { return &t[1] }",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>, {z: number}]) -> &'a ({y: number} | {z: number})",
+		},
+		"VariadicTupleValueRest": {
+			src:  "fn f(t: &[{x: number}, ...Array<number>]) { return t[1] }",
+			want: "fn (t: &[{x: number}, ...Array<number>]) -> number | undefined",
+		},
+		"OwnedVariadicTupleRest": {
+			src:  "fn f(t: [{x: number}, ...Array<{y: number}>]) { return t[3] }",
+			want: "fn (t: [{x: number}, ...Array<{y: number}>]) -> {y: number} | undefined",
+		},
+		"VariadicTupleDynamicKey": {
+			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>], i: number) { return &t[i] }",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>], i: number) -> &'a ({x: number} | {y: number})",
 		},
 		"IndexSignature": {
 			src:  "fn f(d: &mut {[k: string]?: {x: number}}, k: string) { return &mut d[k] }",
-			want: "fn <'a>(d: &'a mut {[k: string]?: {x: number}}, k: string) -> &'a mut ({x: number} | undefined)",
+			want: "fn <'a>(d: &'a mut {[k: string]?: {x: number}}, k: string) -> &'a mut {x: number} | undefined",
 		},
 		// An element that is a borrow is handed on at its own lifetime.
 		"BorrowElement": {
