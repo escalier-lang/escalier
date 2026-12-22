@@ -653,6 +653,12 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	if c.fn != nil {
 		outerMark = c.ctx.lifetimeCounter
 	}
+	// closureExpr is the function expression of a closure that is not a class member, nil for
+	// any other function.
+	closureExpr, _ := node.(*ast.FuncExpr)
+	if memberName != "" || member != nil || recv != nil {
+		closureExpr = nil
+	}
 	for i, p := range sig.Params {
 		// A `...xs: Array<E>` parameter binds the slot rather than one argument. restParamSlot
 		// unwraps the marker to the pattern underneath and reports the forms that cannot carry
@@ -684,8 +690,13 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			pt, written = c.writtenParamType(declScope, p, lvl)
 		}
 		// A caller fills the parameter, so the lower bounds the body sees are not all it
-		// can hold.
-		c.markOpenVar(pt)
+		// can hold. A closure's parameter holds only what its context passes, and checking the
+		// closure against the context adds each of those values as a lower bound, as `number`
+		// reaches `x` in `each(c, fn (x) { ... })` for `each<T>(v: T, cb: fn (x: T) -> undefined)`
+		// and `c: number`.
+		if closureExpr == nil {
+			c.markOpenVar(pt)
+		}
 		// A generic function in parameter position is a rank-2 callback such as
 		// `g: <V>(x: V) -> V`. Its `<V>` binder is kept on the parameter's FuncType so a
 		// caller's argument is checked against it by skolemizing `V`, and a call to the
@@ -705,18 +716,17 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		}
 		// A parameter with no written or contextual type has no type the body can rely on.
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written {
-			fe, isClosure := node.(*ast.FuncExpr)
 			_, isRestPat := p.Pattern.(*ast.RestPat)
 			switch {
 			case p.TypeAnn != nil || isRestPat:
 				// The annotation did not resolve, and resolveTypeAnn reported why, or a rest
 				// parameter has no type, which restParamSlot reported. The parameter keeps its
 				// variable, so its uses report nothing further.
-			case isClosure && memberName == "" && member == nil && recv == nil:
+			case closureExpr != nil:
 				// A closure keeps the variable, through which a generic context such as
 				// `fn apply<F>(f: F)` still reaches it. checkParamTypes reports it when no
 				// context does.
-				c.queueParamTypeCheck(fe, p, pat, v)
+				c.queueParamTypeCheck(closureExpr, p, pat, v)
 			default:
 				// A declaration or class member is typed by its own signature. The error type
 				// accepts every use, so the body reports nothing further.

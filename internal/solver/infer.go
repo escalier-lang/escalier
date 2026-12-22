@@ -100,10 +100,11 @@ type checker struct {
 	moduleCaptures map[ast.Func][]liveness.CaptureInfo
 
 	// openVars holds the variables whose lower bounds do not cover every value they can
-	// hold. A parameter's variable is one, since a caller fills it. A pattern leaf with a
-	// default is another, since it holds the default only when the field is absent.
-	// boundValueType declines to read one, so `fn f(k = "a")` does not make `o[k]` read
-	// `o.a`. It is nil until a variable is added.
+	// hold. A parameter's variable is one, since a caller fills it, but a closure's is not,
+	// since it holds only what its context passes. A pattern leaf with a default is another,
+	// since it holds the default only when the field is absent. boundValueType declines to
+	// read one, so `fn f(k = "a")` does not make `o[k]` read `o.a`. It is nil until a
+	// variable is added.
 	openVars set.Set[*soltype.TypeVarType]
 
 	// preludeNames caches the immutable prelude root scope's sorted value names so the
