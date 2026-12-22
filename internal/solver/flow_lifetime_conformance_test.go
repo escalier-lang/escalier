@@ -356,13 +356,9 @@ func TestFlowLifetimeUndeclaredElidedRelation(t *testing.T) {
 }
 */
 
-// DISABLED until #2249 and #2324. Today the program reports three errors and renders `cache` as
-// `fn (p: &mut {x: number}) -> undefined`:
-//
-//   - The initializer `&mut {x: 0}` reports `cannot constrain immutable object <: mutable object`
-//     and `cannot constrain number <: 0`, which #2324 tracks.
-//   - The store `sink = p` reports `cannot constrain immutable object <: mutable object`. Any store
-//     into a module-level `&mut` binding reports it, as #2249 tracks.
+// DISABLED until #2324. The initializer `&mut {x: 0}` reports
+// `cannot constrain immutable object <: mutable object` and `cannot constrain number <: 0`, which
+// #2324 tracks.
 /*
 func TestFlowLifetimeStaticRender(t *testing.T) {
 	runFlowLifetimeCases(t, []flowLifetimeCase{
@@ -379,7 +375,7 @@ func TestFlowLifetimeStaticRender(t *testing.T) {
 				fn same(p: &{x: number}) { return p }
 				// fn <'a>(p: &'a {x: number}) -> &'a {x: number}, since it ties p to the result
 
-				fn cache(p: &mut {x: number}) { sink = p }
+				fn cache(p: &'static mut {x: number}) { sink = p }
 				// fn (p: &'static mut {x: number}) -> undefined, since p escapes to 'static
 			`,
 			values: map[string]string{

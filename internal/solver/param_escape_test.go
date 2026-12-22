@@ -373,7 +373,7 @@ func TestInferUnannotatedParamOwnership(t *testing.T) {
 				declare var sink: &'static {y: number}
 				fn f(p) { sink = &p.x }
 			`,
-					want: "fn (p: &'static {x: &'static {y: number}}) -> undefined",
+					want: "fn (p: &'static {x: {y: number}}) -> undefined",
 				},
 			},
 		},

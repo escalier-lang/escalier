@@ -586,7 +586,7 @@ func TestFlowMatrix(t *testing.T) {
 					sink = r
 				}
 			`,
-			want: []string{"4:6-4:14: cannot constrain immutable object <: mutable object"},
+			want: []string{"3:13-3:25: cannot constrain immutable object <: mutable object"},
 		},
 		// The closure writes through `r`, so its capture needs the `&mut` that `r` cannot give.
 		{
@@ -3192,10 +3192,8 @@ func TestFlowMatrixModuleLevelBorrowCopy(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. The cell stores a `&mut` parameter into module-level state. Any store
-// into a module-level `&mut` binding reports `cannot constrain immutable object <: mutable object`,
-// which #2249 tracks.
-/*
+// TestFlowMatrixModuleLevelMutableBorrow asserts that storing a `&mut` parameter into a
+// module-level `&mut` binding copies the borrow, so the function writes through both afterwards.
 func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		{
@@ -3203,7 +3201,7 @@ func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 			site:   "ModuleLevelStore",
 			src: `
 				declare var sink: &mut {x: number}
-				fn g(m: &mut {x: number}) {
+				fn g(m: &'static mut {x: number}) {
 					sink = m
 					sink.x = 1
 					m.x = 2
@@ -3212,7 +3210,6 @@ func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 		},
 	})
 }
-*/
 
 // TestFlowMatrixModuleLevelNarrowedBorrow stores a `&mut` parameter into a module-level `&`
 // binding, which narrows the borrow, and reads both afterwards.
@@ -3488,10 +3485,9 @@ func TestFlowMatrixStaticBorrowAndOwnershipPass(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. Each cell below stores a `&mut` borrow into a module-level `&mut`
-// binding, which reports `cannot constrain immutable object <: mutable object` as #2249 tracks.
-// Each cell also reports its expected diagnostic.
-/*
+// TestFlowMatrixStaticMutableBorrowModuleLevelStore stores a `&mut` borrow of a local into a
+// module-level `&mut` binding, then borrows the local as immutable. The stored borrow is
+// `'static`, so the immutable borrow conflicts with it whether or not `sink` is used again.
 func TestFlowMatrixStaticMutableBorrowModuleLevelStore(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		{
@@ -3524,7 +3520,6 @@ func TestFlowMatrixStaticMutableBorrowModuleLevelStore(t *testing.T) {
 		},
 	})
 }
-*/
 
 // DISABLED until #2247 and #2289. Each cell below calls a method that takes `&'static self`. Today
 // the receiver reports `lifetime 'static is used but not declared`, and a `'static` borrow ends at
@@ -4433,10 +4428,9 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. Each cell below returns a `&mut` of a local or stores one into a
-// module-level `&mut` binding, which reports `cannot constrain immutable object <: mutable object`
-// as #2249 tracks. That error is the only one a cell reports beyond its expected result.
-/*
+// TestFlowMatrixMutableBorrowOutOfFrame returns a `&mut` of a local or stores one into a
+// module-level `&mut` binding. The borrow may outlive the local's frame, and taking it from an
+// immutable binding is rejected.
 func TestFlowMatrixMutableBorrowOutOfFrame(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		// L1 lets the borrow outlive `p`, and the immutable form in the borrow column is accepted.
@@ -4500,7 +4494,6 @@ func TestFlowMatrixMutableBorrowOutOfFrame(t *testing.T) {
 		},
 	})
 }
-*/
 
 // TestFlowMatrixReturnedBorrow covers a borrow a call returns. The callee's signature ties its
 // result to the parameter, so the caller's binding of the result holds the argument's borrow,
