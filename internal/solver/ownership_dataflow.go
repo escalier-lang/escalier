@@ -1514,7 +1514,7 @@ func (d *bodyDataflow) run(ev *runEvent, at liveness.StmtRef, s *dataflowState) 
 
 		run := &closureRun{node: ev.call, via: store.via, own: d.storeClosures(store, s)}
 		for _, root := range store.writes {
-			if taken.Contains(root) {
+			if taken.Contains(root) || slices.Contains(store.keptRoots, root) {
 				continue
 			}
 			taken.Add(root)

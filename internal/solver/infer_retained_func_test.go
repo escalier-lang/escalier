@@ -562,9 +562,9 @@ fn f(g) { onClick(g) }`,
 	}
 }
 
-// A function parameter written `fn` with no lifetime is only called during the call, unless
-// the signature ties its lifetime to the result. TestCallOnlyFunc covers bodies that use such a
-// parameter and asserts the full message, with its span, of each error they report.
+// TestStaticSlotRequirement asserts that a function with a lifetime of its own flowing into a
+// 'static slot queues a requirement and returns no error, and that a discarded trial takes its
+// requirement off the queue.
 func TestStaticSlotRequirement(t *testing.T) {
 	ctx := &Context{}
 	sub := &soltype.FuncType{Ret: &soltype.UndefinedType{}, Lt: ctx.freshLifetime(0)}
@@ -583,6 +583,9 @@ func TestStaticSlotRequirement(t *testing.T) {
 	require.Same(t, super, ctx.staticSlots[0].super)
 }
 
+// A function parameter written `fn` with no lifetime is only called during the call, unless
+// the signature ties its lifetime to the result. TestCallOnlyFunc covers bodies that use such a
+// parameter and asserts the full message, with its span, of each error they report.
 func TestCallOnlyFunc(t *testing.T) {
 	tests := []struct {
 		name string

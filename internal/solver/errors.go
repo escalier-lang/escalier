@@ -2671,11 +2671,12 @@ func (e *CallOnlyFuncKeptError) Message() string {
 // function form of BorrowEscapeError.
 //
 // resolveStaticSlots builds it for a requirement that fails, and fills the rest from what the
-// checker knows about the source and the site. source names the source, as "`show`" or "this closure". borrowed is the name of a
-// binding the source borrows, as `cfg`, and "" when the checker does not know one. local says
-// borrowed is a `val` or `var` local, which could move to module level. keeper names what keeps
-// the function, as "`sink`". inferred says Super is the type of a closure that borrows nothing,
-// which an unannotated binding took from its initializer, rather than a written type.
+// checker knows about the source and the site. source names the source, as "`show`" or "this
+// closure". borrowed is the name of a binding the source borrows, as `cfg`, and "" when the
+// checker does not know one. local says borrowed is a `val` or `var` local, which could move
+// to module level. keeper names what keeps the function, as "`sink`". inferred says Super is
+// the type of a closure that borrows nothing, which an unannotated binding took from its
+// initializer, rather than a written type.
 type FuncKeptForStaticError struct {
 	Sub   *soltype.FuncType
 	Super *soltype.FuncType

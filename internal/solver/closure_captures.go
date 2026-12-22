@@ -741,9 +741,15 @@ func (c *checker) keepCaptures(req *staticSlotReq, src funcLtSourceSet) bool {
 	}
 	noted := false
 	for _, store := range t.retained {
-		if store.expr == req.value {
+		switch {
+		case store.expr != req.value:
+		case store.call == nil || store.static:
 			store.keep(locals)
 			noted = true
+		default:
+			// The store holds the value for a lifetime such as 'a, which another slot of the
+			// same parameter has. The closures in that slot still need it.
+			store.keptRoots = append(store.keptRoots, locals.roots...)
 		}
 	}
 	if !noted && req.store != nil {
@@ -769,8 +775,9 @@ func (req *staticSlotReq) dropStores() {
 // keptValue returns the value req's slot receives, an argument or an assigned or declared
 // value, and the call, assignment, or declaration that receives it. It returns nil for both
 // when keeperOf names neither the source's own node nor req's site. An assignment that is the
-// site stands for the value it assigns. The source's node comes first, since a rest argument is checked with the whole call as the site, and that call can
-// itself be an argument of another call.
+// site stands for the value it assigns. The source's node comes first, since a rest argument is
+// checked with the whole call as the site, and that call can itself be an argument of another
+// call.
 func (c *checker) keptValue(req *staticSlotReq) (ast.Expr, ast.Node) {
 	site := req.site
 	if assign, ok := site.(*ast.BinaryExpr); ok && assign.Op == ast.Assign {

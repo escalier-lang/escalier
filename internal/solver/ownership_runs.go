@@ -104,6 +104,9 @@ type retainedStore struct {
 	// locals.
 	keeps  bool
 	locals borrowedLocals
+	// `keptRoots` lists the locals another store of the same value keeps borrows of. The kept
+	// borrows check each use of them, so a call that may run this store's closures does not.
+	keptRoots []liveness.VarID
 }
 
 // emitClosureRuns emits the runEvent of the call `e`, attached to `ref`. It must run once the
@@ -335,19 +338,29 @@ func (c *checker) noteRetainedClosureArgs(e *ast.CallExpr, fn *soltype.FuncType,
 			}
 		}
 
+		if store.static {
+			c.noteRetainedClosureStore(store)
+			// A parameter can have a 'static slot and an `'a` slot, as `h` in
+			// `h: {a: 'static fn () -> undefined, b: 'a fn () -> undefined}` does. When the
+			// 'static slot keeps its closure's borrows, keepCaptures checks the store above
+			// against those borrows alone, so the closures in the `'a` slot get a store of
+			// their own.
+			if len(slots) == 0 || len(shared) == 0 {
+				continue
+			}
+			store.static = false
+		}
+
 		// Find what keeps a closure that is not kept for the rest of the program. In
 		// `subscribe(e, fn () { … })` with `subscribe<'a>(emitter: &'a mut Emitter, handler:
 		// 'a fn () -> undefined)`, the binding `e` shares `'a` and is a holder. A result type
 		// that mentions `'a` keeps the closure too, so the binding the result flows into
 		// becomes a holder later. With neither, the closure cannot outlive the call, and the
 		// argument records no store.
-		returned := false
-		if !store.static {
-			store.holders = c.retentionHolders(e, fn, recv, self, i, shared)
-			returned = typeMentionsLifetime(c.ctx, fn.Ret, shared)
-			if len(store.holders) == 0 && !returned {
-				continue
-			}
+		store.holders = c.retentionHolders(e, fn, recv, self, i, shared)
+		returned := typeMentionsLifetime(c.ctx, fn.Ret, shared)
+		if len(store.holders) == 0 && !returned {
+			continue
 		}
 
 		// Record the store. When the result keeps the closure, also map the call to the store

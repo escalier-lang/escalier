@@ -574,6 +574,30 @@ func TestEscapingClosureCapture(t *testing.T) {
 				"9:10-9:12: cannot borrow 'q' as immutable while 'q.x' is borrowed as mutable by the 'h' that 'reg' retains",
 			},
 		},
+		// reg keeps the closure over p for the program and the closure over q for as long as e is
+		// live. Keeping the borrow of p leaves the store of the other closure in place, so a call
+		// that uses e may still write q.
+		"ArgumentHoldingAStaticAndANamedClosureKeepsBothStores": {
+			src: `
+				declare class Emitter { n: number }
+				declare fn reg<'a>(e: &'a mut Emitter, h: {a: 'static fn () -> undefined, b: 'a fn () -> undefined}) -> undefined
+				declare fn emit(e: &mut Emitter) -> undefined
+				declare fn see(a: &{x: number}) -> undefined
+				fn go(em: &mut Emitter) -> undefined {
+					val mut p = {x: 1}
+					val mut q = {x: 1}
+					val e = &mut em
+					reg(e, {a: fn () { p.x = 2 }, b: fn () { q.x = 2 }})
+					see(&p)
+					see(&q)
+					emit(e)
+				}
+			`,
+			want: []string{
+				"11:10-11:12: cannot borrow 'p' as immutable while 'p.x' is borrowed as mutable by the 'h' that 'reg' retains",
+				"12:6-12:13: this call may run the 'h' that 'reg' retains, which writes 'q' while it is borrowed as immutable",
+			},
+		},
 		// The type of r is unknown when the closure over it is written, so sink cannot keep that
 		// closure, even beside one whose borrow it could keep.
 		"StoreOfAClosureOverAnUnsettledLocalRejected": {
