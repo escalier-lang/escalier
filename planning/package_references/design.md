@@ -334,9 +334,13 @@ first rule below that gives an answer decides:
    mutable borrow already grants writes to every element. A `&Array<T>` does
    not, since an immutable borrow freezes the elements too. To do, issue #2967.
 5. A function or method name that says the callee keeps its argument makes the
-   parameter owned. The names are `register`, `add`, `set`, `push`, `append`,
-   `insert`, `subscribe` and `on`. Owned is the form under which the caller
-   gives the value up, which is what keeping it means. To do, issue #2222.
+   parameter a `'static` mutable borrow. The names are `register`, `add`,
+   `set`, `push`, `append`, `insert`, `subscribe` and `on`.
+   `register(handlers: Handler[])` converts to
+   `fn (handlers: &'static mut Array<Handler>) -> void`. An override can narrow
+   it to `&'static`. A caller passes a module-level value or a local the same
+   way, and passing a local pins it, as 5.1 describes. To do, issue #2222 for
+   the conversion and issue #2969 for pinning.
 6. Any other reference type is a mutable borrow, under I3. That covers an
    object, a class instance, a tuple and an array.
    `count(o: {n: number})` converts to `fn (o: &mut {n: number}) -> number`,
@@ -363,7 +367,7 @@ val mut xs: Array<number> = [1, 2]
 
 fn f() {
     lod.sortInPlace(&mut xs)   // a mutable borrow parameter, from rule 6
-    lod.register(xs)           // rejected, since register keeps its argument
+    lod.register(&mut xs)      // a 'static mutable borrow parameter, from rule 5
 }
 ```
 
@@ -491,17 +495,83 @@ that print standard-library types change with it. Run both
 `UPDATE_SNAPS=true go test ./...` and `UPDATE_FIXTURES=true go test ./cmd/...`
 after regenerating, so snapshots and fixtures stay in sync.
 
-## 5. Open questions
+## 5. Keeper parameters, pinning and effects
+
+### 5.1 Pinning
+
+A keeper parameter takes a `'static` borrow rather than an owned value, so a
+caller keeps using what it registered. A module-level value already lives for
+`'static`. A local becomes *pinned* when a borrow of it escapes into a
+`'static` place. A pinned local can still be read and written, but it can't
+be moved for the rest of its scope, because the `'static` borrow never ends.
+An immutable borrow of it doesn't stop the other holder from writing, as 5.2
+describes. The garbage collector keeps the value alive after the local's
+frame returns. To do, issue #2969.
+
+```esc
+val mut extra: Array<Handler> = [auditHandler]
+lod.register(&mut extra)     // extra is pinned
+extra.push(otherHandler)     // accepted
+return extra                 // rejected: cannot move 'extra': lod.register(&mut extra) keeps a borrow of it (line 2)
+```
+
+The same rule covers Escalier code, such as `registry.push(&mut local)` into a
+module-level registry, and a `'static fn` closure that captures a local by
+borrow. Pinning follows these rules:
+
+1. A pin follows lifetimes, not syntax. `val r = &mut extra; lod.register(r)`
+   pins `extra` too.
+2. A pin covers the containing value. Pinning `&mut o.items` also rejects a
+   later move of `o`.
+3. A pin through `&'static` also makes the local read-only from then on.
+4. Only `'static` destinations pin. A borrow that escapes into a caller's
+   shorter `'a` place stays an error.
+5. Every error a pin causes names the pinning call, and hover shows the local
+   as pinned.
+
+### 5.2 Narrowing across calls
+
+Whoever holds a `'static mut` borrow can write the value during any call. This
+applies to a module-level `val mut` and to a pinned local. An immutable borrow
+of such a value can't promise that nothing writes it, so it doesn't freeze the
+value. A callee can't tell where its `&` came from, so a narrowed field of a
+`&` parameter keeps its narrowed type only across calls that are `pure`.
+To do, issue #2968. Pinning lands after this rule.
+
+```esc
+fn describe(e: &Entry) -> string {
+    if e.kind == "file" {
+        val n = basename(e.path)   // basename is pure: narrowing survives
+        notify()                   // may run a handler that writes e
+        return e.path              // rejected: e.kind is back to the full union
+    }
+    return ""
+}
+```
+
+### 5.3 Effects
+
+Each function has an inferred effect, the set of state its body may touch. For
+now the set is either empty, written `pure`, or top, meaning the function may
+touch any state. A function that reads or writes a module-level or pinned
+value, calls a function value whose type has no effect annotation, or calls a
+`.d.ts` function is top. `pure fn(...)` is allowed in types, so a callback
+parameter can require a pure function, and it is never required on a
+declaration. To do, issue #2970.
+
+The effect is stored as a set so that later work can add elements between
+empty and top without changing inference, subtyping or the narrowing check.
+Kinds such as `throws` and locations such as `writes('a)`, named by lifetime,
+are the next steps if real code shows `pure` alone ending too much narrowing.
+
+## 6. Open questions
 
 - Whether a readonly property of a standard-library interface reads as a
   `'static` borrow or as an owned value the holder cannot make mutable. 4.3
   picks the borrow for the properties an overlay marks. The question is the
   default for the rest.
-- Whether rule 5's keeper names in 3.4 make a parameter owned or a `'static`
-  borrow. Owned matches what the callee does with the value. A `'static` borrow
-  would let a caller pass a module-level value without copying it.
 
-## 6. Related issues and pull requests
+## 7. Related issues and pull requests
 
 - Issue #2207: loading interop override files for `.d.ts` packages.
 - PR #2211: rejects moving a module-level value inside a function.
@@ -527,6 +597,9 @@ after regenerating, so snapshots and fixtures stay in sync.
   converter.
 - Issue #2320: a readonly collection in an npm interface field can be pushed onto.
 - Issue #2967: pass `&mut Array<T>` where `&Array<&mut T>` is expected.
+- Issue #2968: end narrowing through a value a `'static mut` borrow reaches at calls.
+- Issue #2969: pin a local when a borrow of it escapes into a `'static` place.
+- Issue #2970: infer whether a function is `pure`.
 - Issue #2573 and issue #2574: marking callbacks a callee keeps as `'static fn`.
 - Issue #2964: tie a `.d.ts` return of an array's element type to that array parameter.
 - Issue #2965: tie a `.d.ts` method that returns `this` to its receiver.
