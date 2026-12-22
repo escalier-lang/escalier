@@ -49,10 +49,12 @@ func (c *checker) bindMethodValue(scope *Scope, lvl int, read, object ast.Expr, 
 		writes = isRef && ref.Mut
 	}
 
-	if root, isIdent := chainOf(object, nil).root.(*ast.IdentExpr); isIdent {
+	// A consuming method's receiver has moved into the value, so the value borrows nothing from
+	// the binding and holds only what the receiver itself holds.
+	if root, isIdent := chainOf(object, nil).root.(*ast.IdentExpr); isIdent && !consumes {
 		c.setCaptureRetention(scope, lvl, []heldCapture{{name: root.Name, writes: writes, receiver: recv}}, arms[0])
 	} else {
-		c.setTempReceiverRetention(lvl, recv, arms[0])
+		c.setOwnedReceiverRetention(lvl, recv, arms[0])
 	}
 	for _, arm := range arms[1:] {
 		arm.Lt = arms[0].Lt
@@ -64,10 +66,11 @@ func (c *checker) bindMethodValue(scope *Scope, lvl int, read, object ast.Expr, 
 	}
 }
 
-// setTempReceiverRetention gives ft, a method value whose receiver is no binding, as in
-// `pick(&v).get`, a lifetime that each borrow and each function recv holds must outlive. A
-// receiver that holds neither leaves ft with no lifetime, since ft owns it.
-func (c *checker) setTempReceiverRetention(lvl int, recv soltype.Type, ft *soltype.FuncType) {
+// setOwnedReceiverRetention gives ft, a method value that owns its receiver, a lifetime that
+// each borrow and each function recv holds must outlive. A method value owns its receiver when
+// the receiver is no binding, as in `pick(&v).get`, or when the method consumes it. A receiver
+// that holds neither leaves ft with no lifetime.
+func (c *checker) setOwnedReceiverRetention(lvl int, recv soltype.Type, ft *soltype.FuncType) {
 	held := append(shortFuncLifetimes(recv), borrowLifetimes(recv)...)
 	if len(held) == 0 {
 		return

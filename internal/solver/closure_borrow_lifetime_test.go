@@ -257,10 +257,33 @@ var sink: fn () -> number = fn () { return 0 }
 fn go() { sink = v.get }`,
 		},
 		{
-			name: "method value of a local kept by a module-level slot",
+			name: "method value of a 'static borrow stored into a module-level slot",
+			src: view + `var sink: fn () -> number = fn () { return 0 }
+fn go(v: &'static View) -> undefined { sink = v.get }`,
+		},
+		{
+			name: "closure over a 'static borrow stored into a module-level slot",
+			src: view + `var sink: fn () -> number = fn () { return 0 }
+fn go(v: &'static View) -> undefined { sink = fn () { return v.x } }`,
+		},
+		{
+			name: "consuming method value of an owned parameter stored into a module-level slot",
+			src: view + `var sink: fn () -> number = fn () { return 0 }
+fn go(v: View) -> undefined { sink = v.take }`,
+		},
+		{
+			name: "consuming method value of a local stored into a module-level slot",
 			src: view + `var sink: fn () -> number = fn () { return 0 }
 fn go() {
     val v = View(1)
+    sink = v.take
+}`,
+		},
+		{
+			name: "method value of a local kept by a module-level slot",
+			src: view + `var sink: fn () -> number = fn () { return 0 }
+fn go() {
+    val v: View = View(1)
     sink = v.get
     val v2 = v
 }`,

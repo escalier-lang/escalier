@@ -85,7 +85,7 @@ func (c *checker) recordClosureCaptures(scope *Scope, closure ast.Func) {
 //
 //   - A `var` binding, or a binding it writes. Each call reads or writes the binding itself.
 //   - A binding whose value is not a value type, such as an object. The closure reads it
-//     through a borrow.
+//     through a borrow. A read-only capture of a `&'static` borrow holds nothing.
 //   - A value that holds a borrow, such as a `&` parameter. The borrow's lifetime must outlive
 //     the closure's.
 //   - A value that holds a function with a lifetime other than 'static, in a union, an object
@@ -183,7 +183,9 @@ func (c *checker) setCaptureRetention(scope *Scope, lvl int, captures []heldCapt
 		readOnly := !readsVar && !capture.writes
 		// A value that is copied, such as a promise, may still hold borrows.
 		holdsBorrow := len(borrowLifetimes(held)) > 0
-		byBorrow := holdsBorrow || c.capturesByBorrow(held)
+		// Nothing a `&'static` borrow reaches can expire, so a read through one holds no borrow
+		// that ends.
+		byBorrow := holdsBorrow || (c.capturesByBorrow(held) && !isStaticBorrow(held))
 		var heldLts []soltype.Lifetime
 		if held != nil {
 			heldLts = shortFuncLifetimes(held)
@@ -587,6 +589,12 @@ func (c *checker) capturesByBorrow(t soltype.Type) bool {
 	return !isValueType(t)
 }
 
+// isStaticBorrow reports whether t is a borrow whose lifetime is 'static.
+func isStaticBorrow(t soltype.Type) bool {
+	ref, ok := t.(*soltype.RefType)
+	return ok && ref.Lt != nil && isStaticFuncLt(ref.Lt)
+}
+
 // movedCaptures maps the name of each local of the enclosing body that the current closure
 // moves, wholly or in part, to the expression that moves it. A closure's captures are
 // parameters of its body, so the closure moves one where its body's settled events move a
@@ -640,10 +648,8 @@ func (c *checker) funcMovesCaptures(decl ast.Node) bool {
 //   - A source reaching only call-only parameters and signature lifetimes is reported by
 //     checkCallOnlyParams or the signature's lifetime checks, so err is dropped.
 //   - A source reaching a closure names the closure's first borrowing capture in err.
-//   - A source whose closures borrow only locals the slot can keep is recorded by
-//     recordKeptCaptures, so err is dropped.
-//   - Any other source reaching only closures in tentativeClosures holds a borrow only if a
-//     captured binding settles to something other than a value type. err is held back for
+//   - A source reaching only closures in tentativeClosures holds a borrow only if a captured
+//     binding settles to something other than a value type. err is held back for
 //     settleTentativeFuncEscapes to decide once those settle.
 //
 // It returns whether err is reported now.
@@ -668,13 +674,11 @@ func (c *checker) sortFuncKeptForStatic(err *FuncKeptForStaticError) bool {
 			tentative = false
 		}
 	}
-	// The slot can keep a borrow of a local whatever the local's type settles to, so this comes
-	// before a tentative closure is held back.
-	if c.recordKeptCaptures(err, src) {
-		return false
-	}
 	if tentative {
 		c.heldFuncEscapes = append(c.heldFuncEscapes, heldFuncEscape{err: err, closures: src.closures})
+		return false
+	}
+	if c.recordKeptCaptures(err, src) {
 		return false
 	}
 	return true
