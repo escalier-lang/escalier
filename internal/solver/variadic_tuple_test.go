@@ -255,11 +255,11 @@ func TestVariadicTupleInference(t *testing.T) {
 		},
 		{
 			name: "IndexPastThePrefix",
-			src: `fn f(xs: Array<number>) -> "a" | number {
+			src: `fn f(xs: Array<number>) -> number | undefined {
 				val ys = ["a", ...xs]
 				return ys[1]
 			}`,
-			want: `fn (xs: Array<number>) -> "a" | number`,
+			want: `fn (xs: Array<number>) -> number | undefined`,
 		},
 		{
 			name: "MemberOfAUnionOfVariadicTuples",

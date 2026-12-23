@@ -798,7 +798,7 @@ func TestInferRestParamDeclaration(t *testing.T) {
 		{
 			// The name binds at the slot's own type, so the body reads the gathered array.
 			name: "BindsTheNameAtTheSlotType",
-			src:  `fn f(...xs: Array<number>) -> number { return xs[0] }`,
+			src:  `fn f(...xs: Array<number>) -> number | undefined { return xs[0] }`,
 		},
 		{
 			name: "CallWithNoArguments",

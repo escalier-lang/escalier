@@ -166,12 +166,12 @@ func (c *checker) scrutineeBinding(lvl int, scrutinee soltype.Type) (soltype.Typ
 	return carrier, mode
 }
 
-// peelBorrowUnion peels a union whose every member is a borrow into the union of the
-// members' carriers, plus the mode a leaf of that union binds through. So
-// `&'a {x: number} | &'b {y: string}` peels to `{x: number} | {y: string}`, and a leaf
-// projects out of an owned member while the borrow rides the mode.
+// peelBorrowUnion peels a union of borrows into the union of the members' carriers, plus the
+// mode a leaf of that union binds through. So `&'a {x: number} | &'b {y: string}` peels to
+// `{x: number} | {y: string}`, and a leaf projects out of an owned member while the borrow
+// rides the mode. The union may also hold `null` and `undefined`, which the result keeps.
 //
-// ok is false for every other type, including a union holding one non-borrow member and an
+// ok is false for every other type, including a union holding any other non-borrow member and an
 // INEXACT union whose unlisted tail may be owned.
 //
 // The mode is mutable only when every member is, since a leaf reached through an immutable
@@ -185,7 +185,8 @@ func (c *checker) peelBorrowUnion(lvl int, t soltype.Type) (soltype.Type, bindMo
 	if !isUnion {
 		return nil, bindMode{}, false
 	}
-	inners, lts, allMut, ok := soltype.UnwrapRefs(u.Types)
+	present, nullish := splitNullish(u)
+	inners, lts, allMut, ok := soltype.UnwrapRefs(present)
 	if !ok {
 		return nil, bindMode{}, false
 	}
@@ -200,7 +201,7 @@ func (c *checker) peelBorrowUnion(lvl int, t soltype.Type) (soltype.Type, bindMo
 	//
 	// No Context, so subsumption does not run. It trials one member against another under a
 	// probe and drops the subtype, which would change the member set narrowing reads.
-	peeled := newUnion(nil, inners)
+	peeled := newUnion(nil, append(inners, nullish...))
 	return peeled, bindMode{borrow: borrow, lt: c.ctx.joinLifetimes(lvl, lts)}, true
 }
 
@@ -1521,6 +1522,9 @@ func (c *checker) applyBindMode(lvl int, node ast.Node, mut bool, leafType, conc
 			c.ctx.markRigidReadVar(v)
 			return soltype.NewRef(false, scrutineeMode.lt, v)
 		}
+		if leaf, ok := c.bindNullableLeaf(lvl, node, leafType, scrutineeMode); ok {
+			return leaf
+		}
 		if ri, ok := leafType.(soltype.RefInner); ok && soltype.BorrowableType(concrete) {
 			return soltype.NewRef(false, scrutineeMode.lt, ri)
 		}
@@ -1530,6 +1534,9 @@ func (c *checker) applyBindMode(lvl int, node ast.Node, mut bool, leafType, conc
 		}
 		return leafType
 	case bmMut:
+		if leaf, ok := c.bindNullableLeaf(lvl, node, leafType, scrutineeMode); ok {
+			return leaf
+		}
 		if _, ok := leafType.(soltype.RefInner); ok && soltype.BorrowableType(concrete) {
 			// Route the projection through a fresh variable rather than wrapping the
 			// leaf type directly. A tuple or object pattern pins each leaf type to the
@@ -1552,6 +1559,37 @@ func (c *checker) applyBindMode(lvl int, node ast.Node, mut bool, leafType, conc
 		}
 		return leafType
 	}
+}
+
+// bindNullableLeaf returns the type a leaf typed by a union with a `null` or `undefined` member
+// binds at through a borrow. Those members stay outside the borrow, so a leaf of
+// `{x: number} | undefined` binds at `&{x: number} | undefined`. It returns false for any other
+// leaf type.
+func (c *checker) bindNullableLeaf(lvl int, node ast.Node, leafType soltype.Type, scrutineeMode bindMode) (soltype.Type, bool) {
+	u, isUnion := leafType.(*soltype.UnionType)
+	if !isUnion {
+		return nil, false
+	}
+	present, nullish := splitNullish(u)
+	if len(present) == 0 || len(nullish) == 0 {
+		return nil, false
+	}
+	value := newUnion(nil, present)
+	// A `mut` leaf under `&` is reported by the caller, so the present part is bound without it.
+	borrow := c.applyBindMode(lvl, node, false, value, value, scrutineeMode)
+	return newUnion(nil, append([]soltype.Type{borrow}, nullish...)), true
+}
+
+// splitNullish splits the members of u into those that are `null` or `undefined` and the rest.
+func splitNullish(u *soltype.UnionType) (present, nullish []soltype.Type) {
+	for _, member := range u.Types {
+		if isNullishAtom(member) {
+			nullish = append(nullish, member)
+		} else {
+			present = append(present, member)
+		}
+	}
+	return present, nullish
 }
 
 // widenOwnedLeaf returns the type a `mut` leaf moved out of an owned scrutinee binds at.

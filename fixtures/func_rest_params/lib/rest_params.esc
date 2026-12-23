@@ -1,6 +1,6 @@
-val foo = fn (...args: Array<number>) -> number {
+val foo = fn (...args: Array<number>) -> number | undefined {
     return args[0]
 }
-fn bar(...args: Array<string>) -> string {
+fn bar(...args: Array<string>) -> string | undefined {
     return args[1]
 }

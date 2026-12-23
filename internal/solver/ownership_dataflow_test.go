@@ -307,13 +307,13 @@ func TestOwnershipDataflow(t *testing.T) {
 		{
 			name: "E2DynamicIndexWriteKeepsOtherElements",
 			src: `
-				fn go(i: number) -> number {
+				fn go(i: number) -> number | undefined {
 					val mut p = {x: 0}
 					val q = {x: 0}
 					var mut xs: Array<&{x: number}> = [&p]
 					xs[i] = &q
 					p.x = 1
-					return xs[0].x
+					return xs[0]?.x
 				}
 			`,
 			errs: []string{"cannot assign to 'p.x' while it is borrowed as immutable"},
@@ -1788,13 +1788,13 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			// The second store into `arr[0]` repoints the element, so a is no longer borrowed.
 			name: "ElementStoreAtALiteralKeyEndsTheEarlierLoan",
 			src: `
-				fn f(arr: &mut Array<&{x: number}>) -> number {
+				fn f(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut a = {x: 1}
 					val b = {x: 2}
 					arr[0] = &a
 					arr[0] = &b
 					a.x = 3
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 		},
@@ -1802,13 +1802,13 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			// A store into `arr[1]` leaves the borrow `arr[0]` holds.
 			name: "ElementStoreAtAnotherKeyKeepsTheLoan",
 			src: `
-				fn f(arr: &mut Array<&{x: number}>) -> number {
+				fn f(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut a = {x: 1}
 					val b = {x: 2}
 					arr[0] = &a
 					arr[1] = &b
 					a.x = 3
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 			want: []string{"7:6-7:9: cannot assign to 'a.x' while it is borrowed as immutable"},
@@ -1857,7 +1857,7 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			name: "WriteThroughAnIndexNamesTheIndex",
 			src: `
 				fn go(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					xs[i].x = 3
 					return r.x
@@ -1982,9 +1982,9 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			// A dynamic index names the whole container, so the write blames `xs[i]`.
 			name: "WriteThroughADynamicIndexAfterMoveBlamesTheElement",
 			src: `
-				declare fn sink(p: Array<{x: number}>) -> undefined
+				declare fn sink(p: [{x: number}]) -> undefined
 				fn go(i: number) -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}]
+					val mut xs: [{x: number}] = [{x: 1}]
 					sink(xs)
 					xs[i].x = 2
 				}
@@ -2230,12 +2230,12 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			// accepted after p's block ends.
 			name: "ElementStoreOutlivesItsOwnerOk",
 			src: `
-				fn go(arr: &mut Array<&{x: number}>, c: boolean) -> number {
+				fn go(arr: &mut Array<&{x: number}>, c: boolean) -> number | undefined {
 					if c {
 						val p = {x: 1}
 						arr[0] = &p
 					}
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 		},
@@ -2243,11 +2243,11 @@ func TestOwnershipDataflowMessagesAndSpans(t *testing.T) {
 			// The element store lends p to arr, and the return reads arr[0] after the write.
 			name: "WriteWhileAnElementStoreHoldsTheBorrow",
 			src: `
-				fn go(arr: &mut Array<&{x: number}>) -> number {
+				fn go(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut p = {x: 1}
 					arr[0] = &p
 					p.x = 2
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 			want: []string{"5:6-5:9: cannot assign to 'p.x' while it is borrowed as immutable"},
