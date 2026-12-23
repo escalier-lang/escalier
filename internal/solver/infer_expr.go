@@ -1886,7 +1886,7 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), absent)
 }
 
-// borrowedElement returns what `&arg` or `&mut arg` borrows when arg reads an element, where t
+// borrowedElement returns what `&arg` or `&mut arg` borrows when `arg` reads an element, where t
 // is the type of the read.
 //
 // A read that may find no element has its `undefined` removed, and mayBeAbsent is true. The
@@ -4982,16 +4982,16 @@ func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type,
 }
 
 // elementRead returns the value a read of an element typed elem yields off the receiver recv,
-// where key is the index's type. A borrowed receiver lends the element at the receiver's own
+// where `key` is the index's type. A borrowed receiver lends the element at the receiver's own
 // mutability and lifetime, by the rules fieldBorrow applies to a field. The value is elem
-// itself, and lent is false, in these cases:
+// itself, and `lent` is false, in these cases:
 //
 //   - The receiver is owned.
 //   - The element is a value type, which is copied.
 //   - The element is a borrow, which is handed on.
 //   - The key names a getter, which returns a value the receiver does not hold.
 //
-// mut reports whether every borrow the read lends is `&mut`. A receiver joined from several
+// `mut` reports whether every borrow the read lends is `&mut`. A receiver joined from several
 // borrows, as `if c { a } else { b }` is, lends the element of each, and so does each member
 // of a union key.
 func (c *checker) elementRead(elem, key, recv soltype.Type, lvl int) (value soltype.Type, lent, mut bool) {
@@ -5041,7 +5041,7 @@ func (c *checker) elementRead(elem, key, recv soltype.Type, lvl int) (value solt
 	return newUnion(nil, members), lent, lent && mut
 }
 
-// namesGetter reports whether key names a getter of a value of type target.
+// namesGetter reports whether `key` names a getter of a value of type `target`.
 func (c *checker) namesGetter(target, key soltype.Type) bool {
 	name, ok := c.ctx.keyMemberName(key)
 	if !ok {
@@ -5112,9 +5112,9 @@ func (c *checker) reducedOperand(t soltype.Type) soltype.Type {
 
 // elementReadInfo describes one index read of an element.
 type elementReadInfo struct {
-	// lent says the read yields a borrow of an element its receiver owns.
+	// `lent` says the read yields a borrow of an element its receiver owns.
 	lent bool
-	// mut says every borrow a lent read yields is `&mut`.
+	// `mut` says every borrow a lent read yields is `&mut`.
 	mut bool
 	// mayBeAbsent says the receiver may hold no element at the key, so the read may yield an
 	// `undefined` that no element holds.
