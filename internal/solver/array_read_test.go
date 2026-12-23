@@ -247,8 +247,8 @@ fn f(p: &mut A | &mut B | undefined) { return match p { A {x} => x, B {y} => y, 
 	}
 }
 
-// TestArrayElementBorrowConflict asserts that a borrow of an array element conflicts with a later
-// use of the array while the borrow is live, as a borrow of a tuple element does.
+// TestArrayElementBorrowConflict asserts that a borrow of a value that may be absent, an array
+// element or an optional field, conflicts with a later use of its owner while the borrow is live.
 func TestArrayElementBorrowConflict(t *testing.T) {
 	const decls = `declare fn keep(p: &'static {x: number} | undefined) -> undefined
 fn id<'a>(p: &'a {x: number} | undefined) -> &'a {x: number} | undefined { return p }
@@ -273,7 +273,9 @@ fn id<'a>(p: &'a {x: number} | undefined) -> &'a {x: number} | undefined { retur
 			src:  "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tkeep(id(&xs[0]))\n\tval mut ys = xs\n}",
 			want: []string{"5:15-5:17: cannot move 'xs' while it is borrowed"},
 		},
-		"NotKept": {src: "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tid(&xs[0])\n\tif val q = &mut xs[0] { q.x = 5 }\n}"},
+		// A borrow of an optional field is a union with `undefined` too.
+		"OptionalFieldThroughACall": {src: "fn f() { val mut o: {p?: {x: number}} = {p: {x: 1}}\n\tkeep(id(&o.p))\n\tval mut moved = o\n}", want: []string{"5:18-5:19: cannot move 'o' while it is borrowed"}},
+		"NotKept":                   {src: "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tid(&xs[0])\n\tif val q = &mut xs[0] { q.x = 5 }\n}"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
