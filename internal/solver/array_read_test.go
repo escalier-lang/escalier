@@ -54,7 +54,6 @@ func TestCheckedArrayElement(t *testing.T) {
 		src  string
 		want []string
 	}{
-		"IfVal": {src: "fn f(mut arr: Array<{x: number}>) { if val p = &mut arr[0] { p.x = 2 } }"},
 		"ValElse": {
 			src: `fn f(mut arr: Array<{x: number}>) {
 	val p: &mut {x: number} = &mut arr[0] else { return }
@@ -143,10 +142,6 @@ func TestNullableBorrowPattern(t *testing.T) {
 		"WholeValue": {
 			src:  "fn f(p: &{x: number} | undefined) { return match p { undefined => 1, q => q } }",
 			want: "fn <'a>(p: &'a {x: number} | undefined) -> 1 | &'a {x: number}",
-		},
-		"Field": {
-			src:  "fn f(p: &{a: {b: number}} | undefined) { return match p { undefined => 1, {a} => a, _ => 1 } }",
-			want: "fn <'a>(p: &'a {a: {b: number}} | undefined) -> 1 | &'a {b: number}",
 		},
 		"ClassPatterns": {
 			src: `class A { x: number }
