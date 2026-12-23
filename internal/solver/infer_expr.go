@@ -1904,7 +1904,7 @@ func (c *checker) presentElement(e ast.Expr, t soltype.Type) (soltype.Type, bool
 	return present, true
 }
 
-// orUndefined returns borrow, the type of the borrow expression e, joined with `undefined` when
+// orUndefined returns `borrow`, the type of the borrow expression e, joined with `undefined` when
 // mayBeAbsent is set, and records the result on e.
 func (c *checker) orUndefined(e *ast.BorrowExpr, borrow soltype.Type, mayBeAbsent bool) soltype.Type {
 	if !mayBeAbsent {
@@ -4927,7 +4927,7 @@ func (c *checker) dynamicIndexRead(e *ast.IndexExpr, recv soltype.Type, objPos b
 	return pathResult{value: c.recordElementRead(e, reduced, mayBeAbsent)}
 }
 
-// readsSignature reports whether access reads an object through its index signature, whose
+// readsSignature reports whether `access` reads an object through its index signature, whose
 // key may be absent.
 func (c *checker) readsSignature(access *soltype.IndexType) bool {
 	obj, isObj := c.memberCarrier(access.Target).(*soltype.ObjectType)
@@ -4943,7 +4943,7 @@ func (c *checker) readsSignature(access *soltype.IndexType) bool {
 	return found
 }
 
-// readsArrayElement reports whether access may read an array at a numeric key, where the array
+// readsArrayElement reports whether `access` may read an array at a numeric key, where the array
 // may be too short to hold an element. A union target or key reads an array when any of its
 // members does, and an intersection target when any of its members is an array.
 func (c *checker) readsArrayElement(access *soltype.IndexType) bool {

@@ -171,8 +171,8 @@ func (c *checker) scrutineeBinding(lvl int, scrutinee soltype.Type) (soltype.Typ
 // `{x: number} | {y: string}`, and a leaf projects out of an owned member while the borrow
 // rides the mode. The union may also hold `null` and `undefined`, which the result keeps.
 //
-// ok is false for every other type, including a union holding any other non-borrow member and an
-// INEXACT union whose unlisted tail may be owned.
+// `ok` is false for every other type, including a union holding any other non-borrow member and
+// an INEXACT union whose unlisted tail may be owned.
 //
 // The mode is mutable only when every member is, since a leaf reached through an immutable
 // member cannot be written. Its lifetime is the members' join.
