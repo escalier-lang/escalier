@@ -246,3 +246,39 @@ fn f(p: &mut A | &mut B | undefined) { return match p { A {x} => x, B {y} => y, 
 		})
 	}
 }
+
+// TestArrayElementBorrowConflict asserts that a borrow of an array element conflicts with a later
+// use of the array while the borrow is live, as a borrow of a tuple element does.
+func TestArrayElementBorrowConflict(t *testing.T) {
+	const decls = `declare fn keep(p: &'static {x: number} | undefined) -> undefined
+fn id<'a>(p: &'a {x: number} | undefined) -> &'a {x: number} | undefined { return p }
+`
+	cases := map[string]struct {
+		src  string
+		want []string
+	}{
+		"KeptDirectly": {
+			src:  "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tkeep(&xs[0])\n\tif val q = &mut xs[0] { q.x = 5 }\n}",
+			want: []string{"5:13-5:23: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+		},
+		"KeptThroughACall": {
+			src:  "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tkeep(id(&xs[0]))\n\tif val q = &mut xs[0] { q.x = 5 }\n}",
+			want: []string{"5:13-5:23: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+		},
+		"TupleThroughACall": {
+			src:  "fn f() { val mut xs: [{x: number}] = [{x: 1}]\n\tkeep(id(&xs[0]))\n\tval q = &mut xs[0]\n\tq.x = 5\n}",
+			want: []string{"5:10-5:20: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+		},
+		"MovedWhileKept": {
+			src:  "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tkeep(id(&xs[0]))\n\tval mut ys = xs\n}",
+			want: []string{"5:15-5:17: cannot move 'xs' while it is borrowed"},
+		},
+		"NotKept": {src: "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tid(&xs[0])\n\tif val q = &mut xs[0] { q.x = 5 }\n}"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, decls+tc.src)
+			require.Equal(t, tc.want, messagesWithSpan(t, errs))
+		})
+	}
+}
