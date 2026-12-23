@@ -11,8 +11,18 @@ export class Person {
   set fullName(temp3) {
     const value = temp3;
     const parts = split(value, " ");
-    this.firstName = parts[0];
-    this.lastName = parts[1];
+    let temp4;
+    if (parts[0] != undefined && true) {
+      const first = parts[0];
+      temp4 = this.firstName = first;
+    }
+    temp4;
+    let temp5;
+    if (parts[1] != undefined && true) {
+      const last = parts[1];
+      temp5 = this.lastName = last;
+    }
+    temp5;
   }
 }
 export const person = new Person("John", "Doe");

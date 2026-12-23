@@ -164,3 +164,77 @@ func TestModuleBindingMovesAndBorrows(t *testing.T) {
 		})
 	}
 }
+
+// TestModuleBindingMutBorrowStore covers stores into a module-level binding that holds a `&mut`
+// borrow. The store copies the borrow, so the source stays usable, and the copy is `'static`.
+func TestModuleBindingMutBorrowStore(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"UnionBinding": {
+			src: `
+				declare var sink: &mut {x: number} | null
+				fn g(m: &'static mut {x: number}) -> undefined {
+					sink = m
+					m.x = 1
+				}
+			`,
+		},
+		"ConditionalSource": {
+			src: `
+				declare var sink: &mut {x: number}
+				fn g(c: boolean, m: &'static mut {x: number}, n: &'static mut {x: number}) -> undefined {
+					sink = if c { m } else { n }
+					m.x = 1
+					n.x = 2
+				}
+			`,
+		},
+		"FromAnotherModuleBinding": {
+			src: `
+				declare var sink: &mut {x: number}
+				declare var other: &mut {x: number}
+				fn g() -> undefined {
+					sink = other
+					other.x = 1
+				}
+			`,
+		},
+		// A write through the binding could store a string in a field m reads as a number.
+		"FieldTypeIsInvariant": {
+			src: `
+				declare var sink: &mut {x: number | string}
+				fn g(m: &'static mut {x: number}) -> undefined {
+					sink = m
+				}
+			`,
+			want: []string{"4:6-4:14: cannot constrain string <: number"},
+		},
+		"ParameterWithoutStatic": {
+			src: `
+				declare var sink: &mut {x: number}
+				fn g(m: &mut {x: number}) -> undefined {
+					sink = m
+				}
+			`,
+			want: []string{"3:13-3:29: the body keeps 'm' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+		},
+		"BorrowNotWritten": {
+			src: `
+				declare var sink: &mut {x: number}
+				fn g() -> undefined {
+					val mut p = {x: 1}
+					sink = p
+				}
+			`,
+			want: []string{"5:13-5:14: this value is borrowed by its destination, so write the borrow: `&mut`"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}

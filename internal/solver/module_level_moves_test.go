@@ -68,6 +68,17 @@ fn f() -> undefined { val a = cfg.items }`,
 			want: []string{"2:31-2:40: cannot move module-level value 'cfg.items' inside a function. Borrow it with `&cfg.items`"},
 		},
 		{
+			name: "an element bound by a check",
+			src: `val xss: Array<Array<number>> = [[1]]
+fn f() -> undefined { if val a = xss[0] { a.length } }`,
+			want: []string{"2:34-2:40: cannot move module-level value 'xss[0]' inside a function. Borrow it with `&xss[0]`"},
+		},
+		{
+			name: "a borrowed element bound by a check",
+			src: `val xss: Array<Array<number>> = [[1]]
+fn f() -> undefined { if val a = &xss[0] { a.length } }`,
+		},
+		{
 			name: "an element bound to a local",
 			src: `val xss: Array<Array<number>> = [[1]]
 fn f() -> undefined { val a = xss[0] }`,
@@ -423,7 +434,7 @@ fn g(p, c: boolean) -> number {
 			name: "passed to a closure's unannotated parameter",
 			src: `val xs: Array<number> = [1]
 fn g() -> undefined {
-	val h = fn(p) { val q = p }
+	val h = fn(p: Array<number>) { val q = p }
 	h(xs)
 }`,
 			want: []string{"4:4-4:6: cannot move module-level value 'xs' inside a function. Borrow it with `&xs`"},

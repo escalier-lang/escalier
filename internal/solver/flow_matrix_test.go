@@ -102,7 +102,8 @@ func TestFlowMatrix(t *testing.T) {
 				fn g(a: &mut Array<number>) -> number {
 					val n = 1
 					a[0] = n
-					return a[0] + n
+					val m = a[0]
+					return n
 				}
 			`,
 		},
@@ -222,7 +223,8 @@ func TestFlowMatrix(t *testing.T) {
 			src: `
 				fn g<'r>(a: &mut Array<&'r {x: number}>, r: &'r {x: number}) -> number {
 					a[0] = r
-					return a[0].x + r.x
+					val n = a[0]?.x
+					return r.x
 				}
 			`,
 		},
@@ -328,7 +330,7 @@ func TestFlowMatrix(t *testing.T) {
 			src: `
 				fn g<'m>(a: &mut Array<&'m mut {x: number}>, m: &'m mut {x: number}) -> undefined {
 					a[0] = m
-					a[0].x = 1
+					if val e = a[0] { e.x = 1 }
 					m.x = 2
 				}
 			`,
@@ -417,7 +419,8 @@ func TestFlowMatrix(t *testing.T) {
 			src: `
 				fn g<'m>(a: &mut Array<&'m {x: number}>, m: &'m mut {x: number}) -> number {
 					a[0] = m
-					return a[0].x + m.x
+					val n = a[0]?.x
+					return m.x
 				}
 			`,
 		},
@@ -586,7 +589,7 @@ func TestFlowMatrix(t *testing.T) {
 					sink = r
 				}
 			`,
-			want: []string{"4:6-4:14: cannot constrain immutable object <: mutable object"},
+			want: []string{"3:13-3:25: cannot constrain immutable object <: mutable object"},
 		},
 		// The closure writes through `r`, so its capture needs the `&mut` that `r` cannot give.
 		{
@@ -3192,10 +3195,8 @@ func TestFlowMatrixModuleLevelBorrowCopy(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. The cell stores a `&mut` parameter into module-level state. Any store
-// into a module-level `&mut` binding reports `cannot constrain immutable object <: mutable object`,
-// which #2249 tracks.
-/*
+// TestFlowMatrixModuleLevelMutableBorrow asserts that storing a `&mut` parameter into a
+// module-level `&mut` binding copies the borrow, so the function writes through both afterwards.
 func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		{
@@ -3203,7 +3204,7 @@ func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 			site:   "ModuleLevelStore",
 			src: `
 				declare var sink: &mut {x: number}
-				fn g(m: &mut {x: number}) {
+				fn g(m: &'static mut {x: number}) {
 					sink = m
 					sink.x = 1
 					m.x = 2
@@ -3212,7 +3213,6 @@ func TestFlowMatrixModuleLevelMutableBorrow(t *testing.T) {
 		},
 	})
 }
-*/
 
 // TestFlowMatrixModuleLevelNarrowedBorrow stores a `&mut` parameter into a module-level `&`
 // binding, which narrows the borrow, and reads both afterwards.
@@ -3488,10 +3488,9 @@ func TestFlowMatrixStaticBorrowAndOwnershipPass(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. Each cell below stores a `&mut` borrow into a module-level `&mut`
-// binding, which reports `cannot constrain immutable object <: mutable object` as #2249 tracks.
-// Each cell also reports its expected diagnostic.
-/*
+// TestFlowMatrixStaticMutableBorrowModuleLevelStore stores a `&mut` borrow of a local into a
+// module-level `&mut` binding, then borrows the local as immutable. The stored borrow is
+// `'static`, so the immutable borrow conflicts with it whether or not `sink` is used again.
 func TestFlowMatrixStaticMutableBorrowModuleLevelStore(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		{
@@ -3524,7 +3523,6 @@ func TestFlowMatrixStaticMutableBorrowModuleLevelStore(t *testing.T) {
 		},
 	})
 }
-*/
 
 // DISABLED until #2247 and #2289. Each cell below calls a method that takes `&'static self`. Today
 // the receiver reports `lifetime 'static is used but not declared`, and a `'static` borrow ends at
@@ -3584,7 +3582,7 @@ func TestFlowMatrixArrayElementMutAndOwnershipPass(t *testing.T) {
 					val p: {x: number} = {x: 1}
 					val r = &p
 					arr[0] = p
-					arr[0].x = 2
+					if val e = &mut arr[0] { e.x = 2 }
 					return r.x
 				}
 			`,
@@ -3620,7 +3618,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "Binding",
 			src: `
 				fn g() -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val d: &{x: number} = &xs[0]
 					xs[1].x = 3
 					return d.x
@@ -3632,7 +3630,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "Reassignment",
 			src: `
 				fn g(init: &{x: number}) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					var d: &{x: number} = init
 					d = &xs[0]
 					xs[1].x = 3
@@ -3645,7 +3643,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "FieldStore",
 			src: `
 				fn g(o: &mut {f: &{x: number}}) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					o.f = &xs[0]
 					xs[1].x = 3
 					return o.f.x
@@ -3660,7 +3658,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 				declare fn writeWrite(a: &mut {x: number}, b: &mut {x: number}) -> undefined
 				declare fn writeRead(a: &mut {x: number}, b: &{x: number}) -> undefined
 				fn g() -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					readWrite(&xs[0], &mut xs[1])
 				}
 			`,
@@ -3670,7 +3668,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "Binding",
 			src: `
 				fn g(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val d: &{x: number} = &xs[0]
 					xs[i].x = 3
 					return d.x
@@ -3683,7 +3681,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "Reassignment",
 			src: `
 				fn g(init: &{x: number}, i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					var d: &{x: number} = init
 					d = &xs[0]
 					xs[i].x = 3
@@ -3697,7 +3695,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "FieldStore",
 			src: `
 				fn g(o: &mut {f: &{x: number}}, i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					o.f = &xs[0]
 					xs[i].x = 3
 					return o.f.x
@@ -3711,7 +3709,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			src: `
 				declare fn readWrite(a: &{x: number}, b: &mut {x: number}) -> undefined
 				fn g(i: number) -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					readWrite(&xs[0], &mut xs[i])
 				}
 			`,
@@ -3722,7 +3720,7 @@ func TestFlowMatrixBindingMutability(t *testing.T) {
 			site:   "ClosureCapture",
 			src: `
 				fn g(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					val f = fn () { xs[i].x = 3 }
 					f()
@@ -3744,7 +3742,7 @@ func TestFlowMatrixBindingMutabilityAndStaticBorrow(t *testing.T) {
 			src: `
 				declare var sink: &{x: number}
 				fn g(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					sink = &xs[0]
 					xs[i].x = 3
 					return sink.x
@@ -3763,11 +3761,11 @@ func TestFlowMatrixBindingMutabilityAndOwnershipPass(t *testing.T) {
 			column: "DynamicElementBorrows",
 			site:   "ElementStore",
 			src: `
-				fn g(arr: &mut Array<&{x: number}>, i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+				fn g(arr: &mut Array<&{x: number}>, i: number) -> number | undefined {
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					arr[0] = &xs[0]
 					xs[i].x = 3
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 			want: []string{"5:6-5:13: cannot assign to 'xs[i].x' while it is borrowed as immutable"},
@@ -3779,7 +3777,7 @@ func TestFlowMatrixBindingMutabilityAndOwnershipPass(t *testing.T) {
 			site:   "LiteralElement",
 			src: `
 				fn g(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val o: {f: &{x: number}} = {f: &xs[0]}
 					xs[i].x = 3
 					return o.f.x
@@ -3811,7 +3809,7 @@ func TestFlowMatrixBindingMutabilityAndOwnershipPass(t *testing.T) {
 					return p
 				}
 				fn g(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val d = pick(&xs[0])
 					xs[i].x = 3
 					return d.x
@@ -3921,7 +3919,8 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 				fn g(a: &mut Array<&{x: number}>) -> number {
 					val p = {x: 1}
 					a[0] = &p
-					return a[0].x + p.x
+					val n = a[0]?.x
+					return p.x
 				}
 			`,
 		},
@@ -3933,7 +3932,7 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 				fn g(a: &mut Array<&mut {x: number}>) -> undefined {
 					val mut p = {x: 1}
 					a[0] = &mut p
-					a[0].x = 2
+					if val e = a[0] { e.x = 2 }
 				}
 			`,
 		},
@@ -4050,12 +4049,12 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 			column: "OutliveOwner",
 			site:   "ElementStore",
 			src: `
-				fn g(arr: &mut Array<&{x: number}>, c: boolean) -> number {
+				fn g(arr: &mut Array<&{x: number}>, c: boolean) -> number | undefined {
 					if c {
 						val p = {x: 1}
 						arr[0] = &p
 					}
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 		},
@@ -4063,11 +4062,11 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 			column: "WriteDuringImmutableBorrow",
 			site:   "ElementStore",
 			src: `
-				fn g(arr: &mut Array<&{x: number}>) -> number {
+				fn g(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut p = {x: 1}
 					arr[0] = &p
 					p.x = 2
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 			want: []string{"5:6-5:9: cannot assign to 'p.x' while it is borrowed as immutable"},
@@ -4122,11 +4121,11 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 			column: "SequentialPhases",
 			site:   "ElementStore",
 			src: `
-				fn g(arr: &mut Array<&{x: number}>) -> number {
+				fn g(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut p = {x: 1}
 					p.x = 2
 					arr[0] = &p
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 		},
@@ -4138,7 +4137,7 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 					val mut p = {x: 1}
 					arr[0] = &mut p
 					p.x = 2
-					arr[0].x = 3
+					if val e = arr[0] { e.x = 3 }
 				}
 			`,
 		},
@@ -4164,7 +4163,7 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 					val mut p = {x: 1}
 					arr[0] = &mut p
 					val r = &p
-					arr[0].x = 2
+					if val e = arr[0] { e.x = 2 }
 					return r.x
 				}
 			`,
@@ -4223,11 +4222,11 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 			column: "DisjointBorrows",
 			site:   "ElementStore",
 			src: `
-				fn g(arr: &mut Array<&{x: number}>) -> number {
+				fn g(arr: &mut Array<&{x: number}>) -> number | undefined {
 					val mut p = {a: {x: 1}, b: {x: 2}}
 					arr[0] = &p.a
 					p.b.x = 3
-					return arr[0].x
+					return arr[0]?.x
 				}
 			`,
 		},
@@ -4237,7 +4236,7 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 			site:   "ClosureCapture",
 			src: `
 				fn g() -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					val f = fn () { xs[1].x = 3 }
 					f()
@@ -4271,7 +4270,7 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 					take(self) -> number { return self.x },
 				}
 				fn g(i: number) -> undefined {
-					val mut xs: Array<R> = [R(1), R(2)]
+					val mut xs: [R, R] = [R(1), R(2)]
 					xs[0].readWith(&mut xs[i])
 				}
 			`,
@@ -4430,10 +4429,9 @@ func TestFlowMatrixOwnershipPass(t *testing.T) {
 	})
 }
 
-// DISABLED until #2249. Each cell below returns a `&mut` of a local or stores one into a
-// module-level `&mut` binding, which reports `cannot constrain immutable object <: mutable object`
-// as #2249 tracks. That error is the only one a cell reports beyond its expected result.
-/*
+// TestFlowMatrixMutableBorrowOutOfFrame returns a `&mut` of a local or stores one into a
+// module-level `&mut` binding. The borrow may outlive the local's frame, and taking it from an
+// immutable binding is rejected.
 func TestFlowMatrixMutableBorrowOutOfFrame(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		// L1 lets the borrow outlive `p`, and the immutable form in the borrow column is accepted.
@@ -4497,7 +4495,6 @@ func TestFlowMatrixMutableBorrowOutOfFrame(t *testing.T) {
 		},
 	})
 }
-*/
 
 // TestFlowMatrixReturnedBorrow covers a borrow a call returns. The callee's signature ties its
 // result to the parameter, so the caller's binding of the result holds the argument's borrow,

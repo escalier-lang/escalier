@@ -276,7 +276,8 @@ val got = apply(1, fn (x) { return "s" })`,
 		},
 		{
 			// `o` is an unannotated parameter, so it declares no field `f` when the closure is
-			// stored and `k` keeps a variable.
+			// stored. Nothing types `o` or `k`, so the check reports both. `got` generalizes, so
+			// `k` stays a type parameter of its scheme.
 			name: "StoreIntoUnannotatedParameter",
 			src: `
 val got = fn (mut o) {
@@ -285,6 +286,10 @@ val got = fn (mut o) {
 }`,
 			binding: "got",
 			want:    "fn <T0>(o: {f: 'static fn (k: T0) -> T0}) -> undefined",
+			errs: []string{
+				"6:15-6:20: parameter 'mut o' has no type, and nothing the closure flows into supplies one; write its type",
+				"7:13-7:14: parameter 'k' has no type, and nothing the closure flows into supplies one; write its type",
+			},
 		},
 		{
 			// A call result names no declared place, so neither store gives `k` a type, and the
@@ -320,6 +325,88 @@ fn got() -> undefined {
 				require.Equal(t, tt.errs, messagesWithSpan(t, errs))
 			}
 			require.Equal(t, tt.want, values[tt.binding])
+		})
+	}
+}
+
+// TestClosureCallsAMutSelfMethodThroughItsContext covers a closure parameter typed by the call
+// it is passed to, through which the body calls a `&mut self` method. A `&mut` context lets the
+// call run, and a `&` context rejects it.
+func TestClosureCallsAMutSelfMethodThroughItsContext(t *testing.T) {
+	const counter = "class Counter {\n\tcount: number,\n\tinc(&mut self) -> number { return self.count },\n}\n"
+	tests := []struct {
+		name     string
+		src      string
+		expected []string
+	}{
+		{
+			name: "MutableBorrow",
+			src: counter + "declare fn withCounter(f: fn (c: &mut Counter) -> number) -> number\n" +
+				"val r = withCounter(fn (c) { return c.inc() })",
+		},
+		{
+			name: "ImmutableBorrow",
+			src: counter + "declare fn withCounter(f: fn (c: &Counter) -> number) -> number\n" +
+				"val r = withCounter(fn (c) { return c.inc() })",
+			expected: []string{"6:37-6:42: cannot constrain immutable Counter <: mutable Counter"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.expected, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// TestClosureParamWithoutAContext covers assignments whose target gives a closure parameter no
+// type before the body is checked. The parameter reports as untyped unless checking the closure
+// against the target types it afterwards.
+func TestClosureParamWithoutAContext(t *testing.T) {
+	tests := []struct {
+		name     string
+		src      string
+		expected []string
+	}{
+		{
+			// The target's receiver is itself a member read, which is not read without
+			// inferring it. Checking the closure against the field's type still types `x`.
+			name: "NestedFieldTarget",
+			src: "fn g(o: &mut {i: {f: fn (x: number) -> number}}) -> undefined {\n" +
+				"\to.i.f = fn (x) { return x }\n}",
+		},
+		{
+			name: "UndeclaredField",
+			src: "fn g(o: &mut {f: fn (x: number) -> number}) -> undefined {\n" +
+				"\to.h = fn (x) { return x }\n}",
+			expected: []string{
+				"2:8-2:27: object is missing property: h",
+				"2:12-2:13: parameter 'x' has no type, and nothing the closure flows into supplies one; write its type",
+			},
+		},
+		{
+			// A generic function binding has no single type to read the parameter's off.
+			name: "PolymorphicBinding",
+			src: "fn id<T>(x: T) -> T { return x }\n" +
+				"fn g() -> undefined {\n\tid = fn (x) { return x }\n}",
+			expected: []string{
+				"3:2-3:26: Cannot assign to immutable binding: id",
+				"3:11-3:12: parameter 'x' has no type, and nothing the closure flows into supplies one; write its type",
+			},
+		},
+		{
+			name: "UnknownTarget",
+			src:  "fn g() -> undefined {\n\tnope = fn (x) { return x }\n}",
+			expected: []string{
+				"2:2-2:6: Unknown identifier: nope",
+				"2:13-2:14: parameter 'x' has no type, and nothing the closure flows into supplies one; write its type",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.expected, messagesWithSpan(t, errs))
 		})
 	}
 }

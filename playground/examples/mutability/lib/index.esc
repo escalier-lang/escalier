@@ -11,11 +11,16 @@ export fn plan() -> Array<Task> {
     val mut tasks: Array<Task> = []
     tasks.push({id: 1, title: "Write docs", done: false})
     tasks.push({id: 2, title: "Ship it", done: false})
-    tasks[0].done = true
 
-    // `readonly` fixes one field, even on a mutable value.
-    // Uncomment to see the error: cannot assign to 'id' because it is a readonly property
-    // tasks[0].id = 7
+    // An array may be too short to have a first task, so `tasks[0]` may be
+    // `undefined`. `if val` runs its block only when the task is there.
+    if val first = &mut tasks[0] {
+        first.done = true
+
+        // `readonly` fixes one field, even on a mutable value.
+        // Uncomment to see the error: cannot assign to 'id' because it is a readonly property
+        // first.id = 7
+    }
 
     // A `var` can be rebound to a new value. Without `mut`, it cannot write the
     // value it holds.
@@ -43,7 +48,7 @@ export fn openTasks(tasks: &Array<Task>) -> number {
         }
     }
     // Uncomment to see the error: cannot constrain immutable Task <: mutable object
-    // pending[0].done = true
+    // if val first = pending[0] { first.done = true }
     return pending.length
 }
 

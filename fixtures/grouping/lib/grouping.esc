@@ -13,7 +13,7 @@ export fn sumThenFormatLength(a: number, b: number) -> number {
 
 // An argument and an index are delimited by their own brackets, so an operator
 // expression in either position stays bare.
-export fn sumAsIndex(a: number, b: number, xs: Array<number>) -> number {
+export fn sumAsIndex(a: number, b: number, xs: Array<number>) -> number | undefined {
     return xs[a + b]
 }
 

@@ -1147,9 +1147,18 @@ fn go() -> number {
 }
 ```
 
-A store of a `&mut` borrow into a module-level `&mut` binding reports
-`cannot constrain immutable object <: mutable object`. The fix is tracked by
-[#2249](https://github.com/escalier-lang/escalier/issues/2249).
+A `&mut` borrow is copied the same way into a module-level `&mut` binding, and
+the source can still be written. A `&` borrow cannot fill a `&mut` binding, by
+T4.
+
+```esc
+declare var sink: &mut {x: number}
+
+fn keepMut(m: &'static mut {x: number}) {
+    sink = m
+    m.x = 2          // accepted, since the store copied m
+}
+```
 
 ### D9. Whether an escaping value moves or borrows
 
@@ -2254,8 +2263,8 @@ the solver.
 |---|---|---|
 | T2 | Write `p.x = 1` with `val p` | Rejected |
 | T3 | Write `p.a.b = 1` with `val mut p` | Accepted |
-| T3 | Push onto `val a: Array<&mut Point>`, then write `a[0].x` | Push rejected, write accepted |
-| T3 | Push onto `val mut b: Array<&Point>`, then write `b[0].x` | Push accepted, write rejected |
+| T3 | Push onto `val a: Array<&mut Point>`, then write `x` of the element `a[0]` once it is known to be there | Push rejected, write accepted |
+| T3 | Push onto `val mut b: Array<&Point>`, then write `x` of the element `b[0]` once it is known to be there | Push accepted, write rejected |
 | T3 | Annotate `{a: mut {b: number}}` or `Array<mut Point>` | Rejected |
 | T5 | Write a `readonly` field after its initialization | Rejected |
 | T5 | A `{readonly a: number}` value into a `{a: number}` slot of a `val mut` binding | Rejected |

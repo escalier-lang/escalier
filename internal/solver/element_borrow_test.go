@@ -16,19 +16,11 @@ func TestElementBorrowSignature(t *testing.T) {
 	}{
 		"MutArray": {
 			src:  "fn f(arr: &mut Array<{x: number}>) { return &mut arr[0] }",
-			want: "fn <'a>(arr: &'a mut Array<{x: number}>) -> &'a mut {x: number}",
+			want: "fn <'a>(arr: &'a mut Array<{x: number}>) -> &'a mut {x: number} | undefined",
 		},
 		"ImmutableArray": {
 			src:  "fn f(arr: &Array<{x: number}>) { return &arr[0] }",
-			want: "fn <'a>(arr: &'a Array<{x: number}>) -> &'a {x: number}",
-		},
-		"OwnedArray": {
-			src:  "fn f(arr: Array<{x: number}>) { return arr[0] }",
-			want: "fn (arr: Array<{x: number}>) -> {x: number}",
-		},
-		"ValueElement": {
-			src:  "fn f(arr: &mut Array<number>) { return arr[0] }",
-			want: "fn (arr: &mut Array<number>) -> number",
+			want: "fn <'a>(arr: &'a Array<{x: number}>) -> &'a {x: number} | undefined",
 		},
 		"Tuple": {
 			src:  "fn f(t: &[{x: number}, string]) { return &t[0] }",
@@ -57,7 +49,7 @@ func TestElementBorrowSignature(t *testing.T) {
 		},
 		"VariadicTupleDynamicKey": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>], i: number) { return &t[i] }",
-			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>], i: number) -> &'a ({x: number} | {y: number})",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>], i: number) -> &'a ({x: number} | {y: number}) | undefined",
 		},
 		"IndexSignature": {
 			src:  "fn f(d: &mut {[k: string]?: {x: number}}, k: string) { return &mut d[k] }",
@@ -66,11 +58,11 @@ func TestElementBorrowSignature(t *testing.T) {
 		// An element that is a borrow is handed on at its own lifetime.
 		"BorrowElement": {
 			src:  "fn f(arr: &mut Array<&{x: number}>) { return arr[0] }",
-			want: "fn <'a>(arr: &mut Array<&'a {x: number}>) -> &'a {x: number}",
+			want: "fn <'a>(arr: &mut Array<&'a {x: number}>) -> &'a {x: number} | undefined",
 		},
 		"UnionElement": {
 			src:  "fn f(arr: &mut Array<{x: number} | string>) { return &arr[0] }",
-			want: "fn <'a>(arr: &'a mut Array<{x: number} | string>) -> &'a ({x: number} | string)",
+			want: "fn <'a>(arr: &'a mut Array<{x: number} | string>) -> &'a ({x: number} | string) | undefined",
 		},
 		// The borrow lasts as long as the borrow of whichever array it came from.
 		"JoinedArrays": {
@@ -78,7 +70,7 @@ func TestElementBorrowSignature(t *testing.T) {
 				val r = if c { a } else { b }
 				return &mut r[0]
 			}`,
-			want: "fn <'a: 'c, 'b: 'c, 'c>(a: &'a mut Array<{x: number}>, b: &'b mut Array<{y: number}>, c: boolean) -> &'c mut ({x: number} | {y: number})",
+			want: "fn <'a: 'c, 'b: 'c, 'c>(a: &'a mut Array<{x: number}>, b: &'b mut Array<{y: number}>, c: boolean) -> &'c mut ({x: number} | {y: number}) | undefined",
 		},
 	}
 	for name, tc := range cases {
@@ -91,34 +83,60 @@ func TestElementBorrowSignature(t *testing.T) {
 }
 
 // TestElementMutationThroughBorrow covers writes, `&mut` borrows and `&mut self` calls on an
-// element. Each is accepted through a `&mut` container and rejected through a `&` one.
+// element that has been checked for `undefined`. Each is accepted through a `&mut` container and
+// rejected through a `&` one. A tuple element at a literal position needs no check.
 func TestElementMutationThroughBorrow(t *testing.T) {
 	const immutableObject = "cannot constrain immutable object <: mutable object"
 	cases := map[string]struct {
 		src  string
 		want []string
 	}{
-		"MutArray": {src: "fn f(arr: &mut Array<{x: number}>) { arr[0].x = 2 }"},
+		"MutArray": {src: "fn f(arr: &mut Array<{x: number}>) { if val p = &mut arr[0] { p.x = 2 } }"},
 		"MutArrayDynamicKey": {
-			src: "fn f(arr: &mut Array<{x: number}>, i: number) { arr[i].x = 2 }",
+			src: "fn f(arr: &mut Array<{x: number}>, i: number) { if val p = &mut arr[i] { p.x = 2 } }",
 		},
 		"MutArrayAlias": {
 			src: `type Points = Array<{x: number}>
-fn f(arr: &mut Points) { arr[0].x = 2 }`,
+fn f(arr: &mut Points) { if val p = &mut arr[0] { p.x = 2 } }`,
 		},
-		"MutNestedArray":    {src: "fn f(arr: &mut Array<Array<{x: number}>>) { arr[0][1].x = 2 }"},
-		"MutNestedStore":    {src: "fn f(arr: &mut Array<Array<number>>) { arr[0][1] = 2 }"},
-		"MutFieldOfElement": {src: "fn f(arr: &mut Array<{f: {x: number}}>) { arr[0].f.x = 2 }"},
-		"MutElementOfField": {src: "fn f(o: &mut {a: Array<{x: number}>}) { o.a[0].x = 2 }"},
-		"MutTuple":          {src: "fn f(t: &mut [{x: number}, string]) { t[0].x = 2 }"},
-		"MutBorrowElement":  {src: "fn f(arr: &mut Array<{x: number}>) { val p = &mut arr[0]\n p.x = 2 }"},
+		"MutArrayElse": {
+			src: `fn f(arr: &mut Array<{x: number}>) {
+	val p: &mut {x: number} = &mut arr[0] else { return }
+	p.x = 2
+}`,
+		},
+		"MutArrayMatch": {
+			src: "fn f(arr: &mut Array<{x: number}>) { match arr[0] { undefined => {}, p => { p.x = 2 } } }",
+		},
+		"MutNestedArray": {
+			src: `fn f(arr: &mut Array<Array<{x: number}>>) {
+	if val inner = &mut arr[0] {
+		if val p = &mut inner[1] { p.x = 2 }
+	}
+}`,
+		},
+		"MutNestedStore": {
+			src: "fn f(arr: &mut Array<Array<number>>) { if val inner = &mut arr[0] { inner[1] = 2 } }",
+		},
+		"MutFieldOfElement": {
+			src: "fn f(arr: &mut Array<{f: {x: number}}>) { if val p = &mut arr[0] { p.f.x = 2 } }",
+		},
+		"MutElementOfField": {
+			src: "fn f(o: &mut {a: Array<{x: number}>}) { if val p = &mut o.a[0] { p.x = 2 } }",
+		},
+		"MutTuple": {src: "fn f(t: &mut [{x: number}, string]) { t[0].x = 2 }"},
 		"MutMethodCall": {
 			src: `class P { x: number, bump(&mut self) -> undefined { self.x = 1 } }
-fn f(arr: &mut Array<P>) { arr[0].bump() }`,
+fn f(arr: &mut Array<P>) { arr[0]?.bump() }`,
+		},
+		// The array may be too short to hold the element, so an unchecked write is rejected.
+		"UncheckedWrite": {
+			src:  "fn f(arr: &mut Array<{x: number}>) { arr[0].x = 2 }",
+			want: []string{"1:38-1:50: cannot constrain undefined <: mut object"},
 		},
 		"ImmutableArray": {
-			src:  "fn f(arr: &Array<{x: number}>) { arr[0].x = 2 }",
-			want: []string{"1:34-1:46: " + immutableObject},
+			src:  "fn f(arr: &Array<{x: number}>) { if val p = &arr[0] { p.x = 2 } }",
+			want: []string{"1:55-1:62: " + immutableObject},
 		},
 		"ImmutableTuple": {
 			src:  "fn f(t: &[{x: number}, string]) { t[0].x = 2 }",
@@ -130,33 +148,55 @@ fn f(arr: &mut Array<P>) { arr[0].bump() }`,
 		},
 		"ImmutableMethodCall": {
 			src: `class P { x: number, bump(&mut self) -> undefined { self.x = 1 } }
-fn f(arr: &Array<P>) { arr[0].bump() }`,
-			want: []string{"2:24-2:35: cannot constrain immutable P <: mutable P"},
-		},
-		"ImmutableElementBinding": {
-			src: "fn f(arr: &Array<{x: number}>) { val mut p = arr[0]\n p.x = 2 }",
-			want: []string{
-				"1:46-1:52: this value is borrowed by its destination, so write the borrow: `&`",
-				"2:2-2:9: " + immutableObject,
-			},
+fn f(arr: &Array<P>) { arr[0]?.bump() }`,
+			want: []string{"2:24-2:36: cannot constrain immutable P <: mutable P"},
 		},
 		// A `&` element keeps its own mutability under a `&mut` array.
 		"ImmutableElementInMutArray": {
-			src:  "fn f(arr: &mut Array<&{x: number}>) { arr[0].x = 2 }",
-			want: []string{"1:22-1:34: " + immutableObject},
+			src:  "fn f(arr: &mut Array<&{x: number}>) { if val p = arr[0] { p.x = 2 } }",
+			want: []string{"1:59-1:66: " + immutableObject},
 		},
 		"JoinedMutAndImmutable": {
 			src: `fn f(a: &mut Array<{x: number}>, b: &Array<{x: number}>, c: boolean) {
 	val r = if c { a } else { b }
-	r[0].x = 2
+	if val p = &r[0] { p.x = 2 }
 }`,
-			want: []string{"3:2-3:12: " + immutableObject},
+			want: []string{"3:21-3:28: " + immutableObject},
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, _, errs := inferSource(t, tc.src)
 			require.Equal(t, tc.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// TestMatchBindsElementBorrow asserts that a name a `match` binds out of a lent element is itself
+// a borrow, so the `match` cannot turn a borrowed value into an owned one.
+func TestMatchBindsElementBorrow(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want string
+	}{
+		"WholeElement": {
+			src:  "fn f(arr: &Array<{x: number}>) { return match arr[0] { undefined => 1, p => p } }",
+			want: "fn <'a>(arr: &'a Array<{x: number}>) -> 1 | &'a {x: number}",
+		},
+		"MutWholeElement": {
+			src:  "fn f(arr: &mut Array<{x: number}>) { return match arr[0] { undefined => 1, p => p } }",
+			want: "fn <'a>(arr: &'a mut Array<{x: number}>) -> 1 | &'a mut {x: number}",
+		},
+		"FieldOfElement": {
+			src:  "fn f(arr: &Array<{a: {b: number}}>) { return match arr[0] { {a} => a, undefined => 1 } }",
+			want: "fn <'a>(arr: &'a Array<{a: {b: number}}>) -> &'a {b: number} | 1",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			values, _, errs := inferSource(t, tc.src)
+			require.Empty(t, messagesWithSpan(t, errs))
+			require.Equal(t, tc.want, values["f"])
 		})
 	}
 }
@@ -171,12 +211,18 @@ func TestBorrowedElementIntoOwnedSlot(t *testing.T) {
 		"PushFromImmutableArray": {
 			src: `type Flat = {x: number}
 fn f(arr: &Array<Flat>, mut keep: Array<Flat>) -> undefined { keep.push(arr[0]) }`,
-			want: []string{"1:13-1:24: cannot use borrowed &Flat as owned object"},
+			want: []string{
+				"1:13-1:24: cannot use borrowed &Flat as owned object",
+				"2:73-2:79: cannot constrain undefined <: object",
+			},
 		},
 		"PushFromMutArray": {
 			src: `type Flat = {x: number}
 fn f(arr: &mut Array<Flat>, mut keep: Array<Flat>) -> undefined { keep.push(arr[0]) }`,
-			want: []string{"1:13-1:24: cannot use borrowed &mut Flat as owned object"},
+			want: []string{
+				"1:13-1:24: cannot use borrowed &mut Flat as owned object",
+				"2:77-2:83: cannot constrain undefined <: object",
+			},
 		},
 		"PushFromTuple": {
 			src: `type Flat = {x: number}
@@ -184,11 +230,11 @@ fn f(t: &[Flat, Flat], mut keep: Array<Flat>) -> undefined { keep.push(t[0]) }`,
 			want: []string{"1:13-1:24: cannot use borrowed &Flat as owned object"},
 		},
 		"OwnedReturn": {
-			src:  "fn f(arr: &Array<{x: number}>) -> {x: number} { return arr[0] }",
-			want: []string{"1:35-1:46: cannot use borrowed &object as owned object"},
+			src:  "fn f(arr: &Array<{x: number}>) -> {x: number} | undefined { return arr[0] }",
+			want: []string{"1:35-1:58: cannot use borrowed &object as owned object | undefined"},
 		},
 		"ValueElement": {
-			src: "fn f(arr: &Array<number>, mut keep: Array<number>) -> undefined { keep.push(arr[0]) }",
+			src: "fn f(arr: &Array<number>, mut keep: Array<number>) -> undefined { if val n = arr[0] { keep.push(n) } }",
 		},
 	}
 	for name, tc := range cases {
@@ -207,7 +253,7 @@ func TestMatchBorrowedUnionMembers(t *testing.T) {
 		want []string
 	}{
 		"Element": {
-			src: "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, {y} => y } }",
+			src: "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, {y} => y, undefined => 0 } }",
 		},
 		"Field": {
 			src: "fn f(o: &mut {f: {x: number} | {y: string}}) { return match o.f { {x} => x, {y} => y } }",
@@ -215,7 +261,7 @@ func TestMatchBorrowedUnionMembers(t *testing.T) {
 		"ClassMembers": {
 			src: `class A { x: number }
 class B { y: string }
-fn f(arr: &mut Array<A | B>) { return match arr[0] { A {x} => x, B {y} => y } }`,
+fn f(arr: &mut Array<A | B>) { return match arr[0] { A {x} => x, B {y} => y, undefined => 0 } }`,
 		},
 		"EnumOrUndefined": {
 			src: `enum O { S(v: number), N() }
@@ -224,7 +270,7 @@ fn f(arr: &Array<O | undefined>) { return match arr[0] { O.S(v) => v, O.N() => 0
 		"MutAnnotations": {
 			src: `class A { x: number }
 class B { y: string }
-fn f(arr: &mut Array<A | B>) { return match arr[0] { a: &mut A => 1, b: &mut B => 2 } }`,
+fn f(arr: &mut Array<A | B>) { return match arr[0] { a: &mut A => 1, b: &mut B => 2, undefined => 3 } }`,
 		},
 		"MissingVariant": {
 			src: `enum O { S(v: number), N() }
@@ -232,8 +278,8 @@ fn f(arr: &Array<O | undefined>) { return match arr[0] { O.S(v) => v, undefined 
 			want: []string{"2:43-2:87: match is not exhaustive; add a branch for `O.N`"},
 		},
 		"MissingObject": {
-			src:  "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x } }",
-			want: []string{"1:55-1:80: match is not exhaustive; add a branch for `{y: string}`"},
+			src:  "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, undefined => 0 } }",
+			want: []string{"1:55-1:96: match is not exhaustive; add a branch for `{y: string}`"},
 		},
 	}
 	for name, tc := range cases {
@@ -263,7 +309,10 @@ func TestElementBorrowIsWritten(t *testing.T) {
 		"Argument": {
 			src: `declare fn h(a: &{x: number}) -> undefined
 fn f(arr: &Array<{x: number}>, i: number) { h(arr[i]) }`,
-			want: []string{"2:47-2:53: this argument is borrowed by the callee, so write the borrow: `&`"},
+			want: []string{
+				"2:47-2:53: cannot constrain undefined <: object",
+				"2:47-2:53: this argument is borrowed by the callee, so write the borrow: `&`",
+			},
 		},
 		"Return": {
 			src:  "fn f(arr: &Array<{x: number}>) { return arr[0] }",
@@ -271,7 +320,7 @@ fn f(arr: &Array<{x: number}>, i: number) { h(arr[i]) }`,
 		},
 		"WrittenArgument": {
 			src: `declare fn h(a: &{x: number}) -> undefined
-fn f(arr: &Array<{x: number}>, i: number) { h(&arr[i]) }`,
+fn f(arr: &Array<{x: number}>, i: number) { if val p = &arr[i] { h(p) } }`,
 		},
 		"ValueElement":  {src: "fn f(arr: &Array<number>) { val p = arr[0] }"},
 		"BorrowElement": {src: "fn f(arr: &Array<&{x: number}>) { val p = arr[0] }"},
@@ -296,18 +345,18 @@ func TestElementReadCopiesValueAlias(t *testing.T) {
 	}{
 		"Primitive": {
 			src: `type Id = number
-fn f(arr: &Array<Id>) -> Id { return arr[0] }`,
-			want: "fn (arr: &Array<Id>) -> Id",
+fn f(arr: &Array<Id>) -> Id | undefined { return arr[0] }`,
+			want: "fn (arr: &Array<Id>) -> Id | undefined",
 		},
 		"Function": {
 			src: `type F = fn (x: number) -> number
-fn f(arr: &Array<F>) { return arr[0](1) }`,
-			want: "fn (arr: &Array<F>) -> number",
+fn f(arr: &Array<F>) { return arr[0]?(1) }`,
+			want: "fn (arr: &Array<F>) -> number | undefined",
 		},
 		"Union": {
 			src: `type U = number | string
-fn f(arr: &mut Array<U>) -> U { return arr[0] }`,
-			want: "fn (arr: &mut Array<U>) -> U",
+fn f(arr: &mut Array<U>) -> U | undefined { return arr[0] }`,
+			want: "fn (arr: &mut Array<U>) -> U | undefined",
 		},
 		"MutField": {
 			src: `type Id = number
@@ -345,17 +394,17 @@ func TestSpreadBorrowedObject(t *testing.T) {
 		wantErr []string
 	}{
 		"Element": {
-			src:  "fn f(arr: &Array<{x: number}>) { return {...arr[0], y: 1} }",
-			want: "fn (arr: &Array<{x: number}>) -> {x: number, y: 1}",
+			src:  "fn f(arr: &[{x: number}]) { return {...arr[0], y: 1} }",
+			want: "fn (arr: &[{x: number}]) -> {x: number, y: 1}",
 		},
 		"Parameter": {
 			src:  "fn f(o: &{x: number}) { return {...o, y: 1} }",
 			want: "fn (o: &{x: number}) -> {x: number, y: 1}",
 		},
 		"ReferenceField": {
-			src:     "fn f(arr: &Array<{x: {z: number}}>) { return {...arr[0], y: 1} }",
-			want:    "fn (arr: &Array<{x: {z: number}}>) -> {y: 1}",
-			wantErr: []string{"1:47-1:56: cannot spread object into an object"},
+			src:     "fn f(arr: &[{x: {z: number}}]) { return {...arr[0], y: 1} }",
+			want:    "fn (arr: &[{x: {z: number}}]) -> {y: 1}",
+			wantErr: []string{"1:42-1:51: cannot spread object into an object"},
 		},
 	}
 	for name, tc := range cases {

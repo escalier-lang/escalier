@@ -719,6 +719,7 @@ func (c *checker) inferComponent(
 	// constraint reaches an alias in the component, which is what lets constrain trust the marks
 	// they leave on each AliasDef.
 	c.checkProductive(aliasShells)
+	c.markUninhabitedAliases(aliasShells)
 	markPhantomParams(aliasShells)
 	c.reportPhantomParams(aliasShells)
 	c.ctx.buildingAliases = prevBuilding
@@ -990,6 +991,9 @@ func (c *checker) inferComponent(
 	// closes a recursive cycle, so coalescing a return type now yields the μ-knot that cycle
 	// implies. Report each function in the component whose return type no finite value inhabits.
 	c.checkCanReturn()
+	// Every call and annotated binding in the component has constrained the closures that
+	// flow into it, so a closure parameter has every bound a context gives it.
+	c.checkParamTypes(lvl)
 	// Every call in the component has constrained the functions passed to it, so a callback's
 	// receiver has every lower bound it will get.
 	c.checkPendingRecvReads()

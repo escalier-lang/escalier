@@ -715,6 +715,11 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// variable for each parameter, since the callee's signature gives each one its type.
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written {
 			c.addUnannotatedParamVar(v)
+			// A closure's context has to type a parameter the closure leaves unannotated. A
+			// class member is typed by its own signature, which checkMemberSignatures checks.
+			if fe, isClosure := node.(*ast.FuncExpr); isClosure && memberName == "" && member == nil && recv == nil {
+				c.queueParamTypeCheck(fe, p, pat, v)
+			}
 		}
 		if v, ok := pt.(*soltype.TypeVarType); ok && !written && !isArg && body != nil && paramOnlyReadThrough(pat, rest, optional, body) {
 			pt = soltype.NewRef(false, c.ctx.freshLifetime(lvl), v)
@@ -1094,6 +1099,10 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// declaration. A bare `return` and a body with no return point are checked at the
 	// declaration.
 	returnPoints := []returnPoint{{site: node, t: ret}}
+	// bodyReturns holds the expression each return point returns, nil for a bare `return` or a
+	// body with none, for checkCanReturn to read when the return type is written. It stays nil
+	// otherwise.
+	var bodyReturns []ast.Expr
 	if len(collected) > 0 {
 		returnPoints = make([]returnPoint, len(collected))
 		for i, t := range collected {
@@ -1185,6 +1194,11 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			if hasBody {
 				for _, rp := range returnPoints {
 					c.constrain(rp.site, rp.t, annT) // body <: declared return
+					returned, _ := rp.site.(ast.Expr)
+					if rp.site == node {
+						returned = nil
+					}
+					bodyReturns = append(bodyReturns, returned)
 				}
 				// No caller can observe an annotated return the body never reaches, so warn
 				// and point at the annotation. A body that diverges into `never` on purpose
@@ -1223,7 +1237,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// waits until the enclosing group's bound graph is complete, since a mutually-recursive knot is
 	// not tied until every body in the group has been walked.
 	if hasBody {
-		c.queueReturnCheck(node, ft, lvl-1, memberName)
+		c.queueReturnCheck(node, ft, lvl-1, memberName, bodyReturns)
 		// The scope holds every name the signature's positions wrote, including a name a
 		// parameter after this one writes.
 		for i := range callOnlyParams {
@@ -1876,7 +1890,7 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 // is the type of the read.
 //
 // A read that may find no element has its `undefined` removed, and mayBeAbsent is true. The
-// caller adds it back beside the borrow. A read that yields only value types keeps it.
+// caller adds it back beside the borrow.
 //
 // A lent element typed as a union is returned as one borrow of the whole element. A read of
 // `arr[0]` off `arr: &'a Array<{x: number} | string>` yields `&'a {x: number} | string`, and
@@ -1889,13 +1903,7 @@ func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem s
 		return t, false
 	}
 	read := c.elementReads[index]
-	if u, isUnion := t.(*soltype.UnionType); isUnion && read.mayBeAbsent && !c.holdsValueType(t) {
-		present := slices.DeleteFunc(slices.Clone(u.Types), func(m soltype.Type) bool {
-			_, isUndefined := m.(*soltype.UndefinedType)
-			return isUndefined
-		})
-		t, mayBeAbsent = newUnion(nil, present), true
-	}
+	t, mayBeAbsent = c.presentElement(index, t)
 	u, isUnion := t.(*soltype.UnionType)
 	if !isUnion || !read.lent {
 		return t, mayBeAbsent
@@ -1913,6 +1921,24 @@ func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem s
 		return t, mayBeAbsent
 	}
 	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, mayBeAbsent
+}
+
+// presentElement returns t, the type of the read e, without its `undefined` when e reads an
+// element the receiver may not hold, and reports whether it did. Any other t is returned as it
+// is, and so is an element that is only ever `undefined`.
+func (c *checker) presentElement(e ast.Expr, t soltype.Type) (soltype.Type, bool) {
+	index, isIndex := e.(*ast.IndexExpr)
+	if !isIndex || !c.elementReads[index].mayBeAbsent {
+		return t, false
+	}
+	present, ok := narrowUnionMembers(t, func(m soltype.Type) bool {
+		_, isUndefined := m.(*soltype.UndefinedType)
+		return !isUndefined
+	})
+	if !ok {
+		return t, false
+	}
+	return present, true
 }
 
 // orUndefined returns borrow, the type of the borrow expression e, joined with `undefined` when
@@ -2089,25 +2115,42 @@ func (c *checker) inferBorrowOfMember(scope *Scope, lvl int, e *ast.BorrowExpr, 
 	// result a concrete inner is what keeps it rendering as a `RefType`. Pick
 	// the most precise shape available: a read-after-write cache hit first,
 	// then the property type from the receiver's annotation, and `fieldVar` itself
-	// only when neither is known. borrowInnerOf peels owned-mut cells (deep-mut
-	// output) but leaves borrow fields intact so they keep their own lifetime.
+	// only when neither is known. A field that holds a borrow lends its referent,
+	// as the borrow-field rule below sets out, and any other field is re-wrapped at
+	// the receiver's lifetime.
 	var inner soltype.RefInner = fieldVar
+	var fieldT soltype.Type
 	if cachedT != nil {
-		if ri, ok := borrowInnerOf(cachedT); ok {
-			inner = ri
-		}
+		fieldT = cachedT
 	} else if recvObj, ok := recvCarrier.(*soltype.ObjectType); ok {
 		if prop, ok := recvObj.Prop(propName); ok {
-			if ri, ok := borrowInnerOf(prop.Type); ok {
-				inner = ri
-			}
+			fieldT = prop.Type
 		}
+	}
+	fieldBorrow, _ := fieldT.(*soltype.RefType)
+	if ri, ok := fieldT.(soltype.RefInner); ok && fieldBorrow == nil {
+		inner = ri
 	}
 	lt := recvLt
 	if lt == nil {
 		lt = c.ctx.freshLifetime(lvl)
 	}
 	target := &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: inner}
+	if fieldBorrow != nil {
+		// A field that holds a borrow lends its referent, so `&obj.f` with `f: &'a T`
+		// borrows T rather than the borrow in `f`.
+		target = &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: fieldBorrow.Inner}
+		switch {
+		case !e.Mut && !fieldBorrow.Mut:
+			// An immutable borrow can be copied, so the result keeps the field's lifetime
+			// and outlives the receiver, as `f` itself does.
+			target.Lt = fieldBorrow.Lt
+		default:
+			// The result borrows through the borrow in `f`, so it cannot outlive that
+			// borrow, and a `&mut obj.f` needs `f` to hold a mutable borrow.
+			c.constrain(e, fieldBorrow, target)
+		}
+	}
 	c.recordProv(target, e, BorrowExprOrigin)
 	// Record on the access node the shape an implicit read would produce.
 	// fieldReadBorrow makes the same wrap decision valueProp uses, so hover
@@ -2122,18 +2165,6 @@ func (c *checker) inferBorrowOfMember(scope *Scope, lvl int, e *ast.BorrowExpr, 
 	}
 	c.recordType(e, result)
 	return result
-}
-
-// borrowInnerOf returns the RefInner an explicit `&`/`&mut obj.f` should re-wrap
-// at the receiver's lifetime. An owned field is the bare object or tuple the user
-// wrote, returned by the ordinary RefInner cast. A borrow field returns ok=false, so
-// the field's own borrow flows through unchanged.
-func borrowInnerOf(t soltype.Type) (soltype.RefInner, bool) {
-	if _, ok := t.(*soltype.RefType); ok {
-		return nil, false
-	}
-	ri, ok := t.(soltype.RefInner)
-	return ri, ok
 }
 
 // inferCall types a function application. It types the callee and each argument,
@@ -3056,22 +3087,27 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 		// program's whole run. Any borrow the value carries must outlive every borrow
 		// region, so it escapes to 'static (M4 D3).
 		//
-		// The value-compatibility check runs against the source's CARRIER, not the
-		// borrow itself. CarrierOf is the identity on a non-borrow source, so an ordinary
-		// global write such as `n = 5` is unaffected. The peel only looks through a
-		// top-level borrow and drops the source's mutability check. The fuller treatment
-		// of an escaped borrow's mutability rides M4 G2. A union source such as
-		// `&p | null` is not peeled, so the constraint itself rejects a borrow member that
-		// fills an owned binding.
+		// A binding that holds a borrow checks the whole source, as a local one does. A `&mut`
+		// binding then takes a `&mut` source and rejects a `&` one.
+		//
+		// An owned binding checks the source's CARRIER, not the borrow itself. CarrierOf is
+		// the identity on a non-borrow source, so an ordinary global write such as `n = 5`
+		// is unaffected. A union source such as `&p | null` is not peeled, so the constraint
+		// itself rejects a borrow member that fills an owned binding.
 		//
 		// Escape runs only when the compatibility check passes, so a rejected store does
 		// not leave the source's lifetime forced to 'static.
 		errsBefore := len(c.errs)
-		c.constrain(e, soltype.CarrierOf(sourceT), checkTarget(targetT, missing))
+		_, borrowSlot := c.borrowOfType(targetT)
+		storedT := soltype.CarrierOf(sourceT)
+		if borrowSlot {
+			storedT = c.implicitMutBorrow(e.Right, sourceT, targetT)
+		}
+		c.constrain(e, storedT, checkTarget(targetT, missing))
 		// The peel above lets a top-level borrow pass the constraint against an owned binding,
 		// so T6 rejects it here. Reporting it here blames the source. The constraint would
 		// blame the source type's provenance, such as a parameter's annotation.
-		if _, borrowSlot := c.borrowOfType(targetT); !borrowSlot && len(c.errs) == errsBefore && !missing {
+		if !borrowSlot && len(c.errs) == errsBefore && !missing {
 			c.reportBorrowIntoOwned(e.Right, sourceT, targetT)
 		}
 		if len(c.errs) == errsBefore && !missing {
@@ -3486,6 +3522,9 @@ func (c *checker) inferIndexAssign(scope *Scope, lvl int, e *ast.BinaryExpr, ix 
 func (c *checker) inferElementAssign(lvl int, e *ast.BinaryExpr, ix *ast.IndexExpr, recv soltype.Type, place *ownedPlace, source soltype.Type) soltype.Type {
 	undefinedT := soltype.Type(&soltype.UndefinedType{})
 	if _, failed := c.info.TypeOf(ix.Index).(*soltype.ErrorType); failed {
+		return undefinedT
+	}
+	if c.reportNullishReceiver(ix, recv) {
 		return undefinedT
 	}
 	access, ok := c.indexAccess(ix, recv)
@@ -4355,7 +4394,13 @@ func (c *checker) resolveLinkObject(scope *Scope, lvl int, object ast.Expr, opti
 		return obj
 	}
 	value, nullable := definedReceiver(obj.value)
-	return pathResult{value: value, shortCircuits: obj.shortCircuits || nullable}
+	return pathResult{
+		value:         value,
+		shortCircuits: obj.shortCircuits || nullable,
+		// Removing the nullish members leaves the value in the same binding, so
+		// `xs[0]?.bump()` mutates what `val mut xs` owns.
+		place: fieldPlace(obj.place, value),
+	}
 }
 
 // resolveMemberPath resolves `obj.prop`. It first resolves the object as a path —
@@ -4854,12 +4899,30 @@ func (c *checker) readsByPosition(recv soltype.Type) bool {
 	return true
 }
 
+// reportNullishReceiver reports each of `null` and `undefined` that recv, the receiver of the
+// index access e, may be. It returns false when recv is never nullish.
+func (c *checker) reportNullishReceiver(e *ast.IndexExpr, recv soltype.Type) bool {
+	bound, ok := c.boundValueType(recv)
+	if !ok {
+		return false
+	}
+	reported := false
+	for _, member := range c.unionMembers(bound) {
+		if isNullishAtom(member) {
+			c.constrain(e, member, &soltype.ObjectType{Inexact: true})
+			reported = true
+		}
+	}
+	return reported
+}
+
 // dynamicIndexRead resolves `recv[k]` for a key that names no single property, once
 // indexKeyName has inferred the key. It types the read as the indexed access
 // `Recv[Kt]` and reduces it with the evaluator a type-level `T[K]` uses, so `d[k]`
-// agrees with `D[K]`. The reduction reads an array's element type, a tuple's element
+// agrees with `D[K]`, except that a read of an array element or an absent key also yields
+// `undefined`. The reduction reads an array's element type, a tuple's element
 // at a literal position, and an object's index signature, and it reports a key the
-// receiver cannot be read at.
+// receiver cannot be read at. A receiver that may be `null` or `undefined` is reported too.
 //
 // The receiver and the key are each read through boundValueType first, since a read of
 // a binding is a variable bounded below by the binding's type. An operand it cannot
@@ -4874,6 +4937,9 @@ func (c *checker) readsByPosition(recv soltype.Type) bool {
 // for `item: T` and `key: K` with `K: keyof T`. Such a read is typed as `T[K]` when the
 // key is within `keyof T`, and is unsupported otherwise.
 func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type, objPos bool) pathResult {
+	if c.reportNullishReceiver(e, recv) {
+		return pathResult{err: true}
+	}
 	lender := recv
 	// A literal position of a variadic tuple reads the values that position may hold. Any
 	// other index may land anywhere, so it reads off `Array` of every value the tuple holds.
@@ -4911,7 +4977,8 @@ func (c *checker) dynamicIndexRead(lvl int, e *ast.IndexExpr, recv soltype.Type,
 	if !objPos {
 		c.emitMemberRead(e)
 	}
-	return pathResult{value: c.recordElementRead(lvl, e, reduced, access.Index, lender, c.readsSignature(access))}
+	mayBeAbsent := c.readsSignature(access) || c.readsArrayElement(access)
+	return pathResult{value: c.recordElementRead(lvl, e, reduced, access.Index, lender, mayBeAbsent)}
 }
 
 // elementRead returns the value a read of an element typed elem yields off the receiver recv,
@@ -5011,6 +5078,38 @@ func (c *checker) readsSignature(access *soltype.IndexType) bool {
 	return found
 }
 
+// readsArrayElement reports whether access may read an array at a numeric key, where the array
+// may be too short to hold an element. A union target or key reads an array when any of its
+// members does, and an intersection target when any of its members is an array.
+func (c *checker) readsArrayElement(access *soltype.IndexType) bool {
+	return slices.ContainsFunc(c.unionMembers(c.reducedOperand(access.Index)), isNumericKey) &&
+		c.mayBeArray(access.Target)
+}
+
+// mayBeArray reports whether t is an array, a union with an array member, or an intersection
+// with one, looking through borrows and aliases.
+func (c *checker) mayBeArray(t soltype.Type) bool {
+	switch t := c.memberCarrier(peelBorrows(c.reducedOperand(t))).(type) {
+	case *soltype.UnionType:
+		return slices.ContainsFunc(t.Types, c.mayBeArray)
+	case *soltype.IntersectionType:
+		return slices.ContainsFunc(t.Types, c.mayBeArray)
+	default:
+		_, isArray := c.ctx.arrayElem(t)
+		return isArray
+	}
+}
+
+// reducedOperand returns the type an operand of an indexed access reduces to, as `O["items"]`
+// reduces to the type of the field `items`. An operand that does not reduce is returned as it is.
+func (c *checker) reducedOperand(t soltype.Type) soltype.Type {
+	reduced, errs, ok := c.ctx.reduceResidual(t, newSeenPairs())
+	if !ok || len(errs) > 0 {
+		return t
+	}
+	return reduced
+}
+
 // elementReadInfo describes one index read of an element.
 type elementReadInfo struct {
 	// lent says the read yields a borrow of an element its receiver owns.
@@ -5065,11 +5164,17 @@ func (c *checker) indexAccess(e *ast.IndexExpr, recv soltype.Type) (*soltype.Ind
 	if !ok {
 		return nil, false
 	}
+	// A pattern leaf bound through a borrow is a borrow of a variable, as `p` is in
+	// `if val p = &mut arr[0]`, so the borrowed value is read through its lower bounds too.
+	target, ok = c.boundValueTypeKeepingParams(peelBorrows(target))
+	if !ok {
+		return nil, false
+	}
 	key, ok := c.boundValueTypeKeepingParams(c.info.TypeOf(e.Index))
 	if !ok {
 		return nil, false
 	}
-	return &soltype.IndexType{Target: peelBorrows(target), Index: key}, true
+	return &soltype.IndexType{Target: target, Index: key}, true
 }
 
 // boundValueType returns the type t holds as a value. That is t itself when t is not a
