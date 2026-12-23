@@ -1903,7 +1903,7 @@ func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem s
 		return t, false
 	}
 	read := c.elementReads[index]
-	t, mayBeAbsent = c.presentElement(index, t)
+	t, mayBeAbsent = c.stripUndefinedFromElementRead(index, t)
 	u, isUnion := t.(*soltype.UnionType)
 	if !isUnion || !read.lent {
 		return t, mayBeAbsent
@@ -1923,10 +1923,10 @@ func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem s
 	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, mayBeAbsent
 }
 
-// presentElement returns t, the type of the read e, without its `undefined` when e reads an
-// element the receiver may not hold, and reports whether it did. Any other t is returned as it
-// is, and so is an element that is only ever `undefined`.
-func (c *checker) presentElement(e ast.Expr, t soltype.Type) (soltype.Type, bool) {
+// stripUndefinedFromElementRead returns t, the type of the read e, without its `undefined` when
+// e reads an element the receiver may not hold, and reports whether it did. Any other t is
+// returned as it is, and so is an element that is only ever `undefined`.
+func (c *checker) stripUndefinedFromElementRead(e ast.Expr, t soltype.Type) (soltype.Type, bool) {
 	index, isIndex := e.(*ast.IndexExpr)
 	if !isIndex || !c.elementReads[index].mayBeAbsent {
 		return t, false
