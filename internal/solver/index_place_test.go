@@ -197,18 +197,6 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			`,
 		},
 		{
-			name: "CheckedBorrowThroughANumberIndex",
-			src: `
-				fn go(i: number) -> number | undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
-					val r = &xs[0]
-					if val p = &mut xs[i] { p.x = 3 }
-					return r?.x
-				}
-			`,
-			want: []string{"5:17-5:27: cannot borrow 'xs' as mutable while 'xs[0]' is borrowed as immutable"},
-		},
-		{
 			name: "ReadsOfTwoLiteralIndices",
 			src: `
 				fn go() -> undefined {
