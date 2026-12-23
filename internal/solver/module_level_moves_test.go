@@ -74,9 +74,10 @@ fn f() -> undefined { if val a = xss[0] { a.length } }`,
 			want: []string{"2:34-2:40: cannot move module-level value 'xss[0]' inside a function. Borrow it with `&xss[0]`"},
 		},
 		{
-			name: "a borrowed element bound by a check",
+			name: "an element bound to a module-level mut binding",
 			src: `val xss: Array<Array<number>> = [[1]]
-fn f() -> undefined { if val a = &xss[0] { a.length } }`,
+val mut a = xss[0]`,
+			want: []string{"2:13-2:19: cannot move module-level value 'xss[0]' into a `mut` binding, since the module keeps it. Borrow it with `&xss[0]`"},
 		},
 		{
 			name: "an element bound to a local",
