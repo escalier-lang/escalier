@@ -99,7 +99,7 @@ func (s tupleShape) atLength(c *Context, count int, open bool) (soltype.Type, bo
 // minLen returns how many values every tuple of the shape holds.
 func (s tupleShape) minLen() int { return len(s.prefix) + len(s.suffix) }
 
-// at returns the union of the values position i may hold, and whether a tuple of the shape may
+// `at` returns the union of the values position i may hold, and whether a tuple of the shape may
 // be too short to have the position. A position past the prefix holds a middle value, or a
 // suffix value when the middle is short enough. For `[A, ...Array<B>, C]`, position 1 holds
 // `B | C` and always exists, and position 2 holds `B | C` or is absent.
@@ -159,7 +159,7 @@ func (c *Context) shapeOf(t *soltype.TupleType) (tupleShape, bool) {
 	return shape, true
 }
 
-// literalPosition returns the position key names when it is a non-negative integer literal,
+// literalPosition returns the position `key` names when it is a non-negative integer literal,
 // and false for any other key.
 func literalPosition(key soltype.Type) (int, bool) {
 	lit, ok := key.(*soltype.LitType)
