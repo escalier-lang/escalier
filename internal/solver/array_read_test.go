@@ -183,12 +183,29 @@ fn id<'a>(p: &'a {x: number} | undefined) -> &'a {x: number} | undefined { retur
 		want []string
 	}{
 		"KeptThroughACall": {
-			src:  "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tkeep(id(&xs[0]))\n\tif val q = &mut xs[0] { q.x = 5 }\n}",
-			want: []string{"5:13-5:23: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+			src: `fn f() {
+	val mut xs: Array<{x: number}> = [{x: 1}]
+	keep(id(&xs[0]))
+	if val q = &mut xs[0] { q.x = 5 }
+}`,
+			want: []string{"6:13-6:23: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
 		},
 		// A borrow of an optional field is a union with `undefined` too.
-		"OptionalFieldThroughACall": {src: "fn f() { val mut o: {p?: {x: number}} = {p: {x: 1}}\n\tkeep(id(&o.p))\n\tval mut moved = o\n}", want: []string{"5:18-5:19: cannot move 'o' while it is borrowed"}},
-		"NotKept":                   {src: "fn f() { val mut xs: Array<{x: number}> = [{x: 1}]\n\tid(&xs[0])\n\tif val q = &mut xs[0] { q.x = 5 }\n}"},
+		"OptionalFieldThroughACall": {
+			src: `fn f() {
+	val mut o: {p?: {x: number}} = {p: {x: 1}}
+	keep(id(&o.p))
+	val mut moved = o
+}`,
+			want: []string{"6:18-6:19: cannot move 'o' while it is borrowed"},
+		},
+		"NotKept": {
+			src: `fn f() {
+	val mut xs: Array<{x: number}> = [{x: 1}]
+	id(&xs[0])
+	if val q = &mut xs[0] { q.x = 5 }
+}`,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
