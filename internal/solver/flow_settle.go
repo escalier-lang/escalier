@@ -400,7 +400,7 @@ func (c *checker) markMovedParams(sigParams []*ast.Param, params []*soltype.Func
 		}
 		// A parameter that infers as a borrow lends its argument, so a leaf the body returns
 		// copies the borrow and moves nothing.
-		if _, isBorrow := params[i].Type.(*soltype.RefType); isBorrow {
+		if isBorrowType(params[i].Type) || isBorrowUnion(params[i].Type) {
 			continue
 		}
 		if moved.Contains(params[i]) {

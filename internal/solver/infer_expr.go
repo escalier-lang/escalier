@@ -205,7 +205,7 @@ func (c *checker) ownedOrUnsettledMutation(site ast.Node, t soltype.Type, place 
 	if place == nil {
 		return false, false
 	}
-	if _, layered := t.(soltype.RefInner); !layered {
+	if _, layered := t.(soltype.RefInner); !layered || isBorrowUnion(t) {
 		return false, false
 	}
 	if !place.b.Mut {
@@ -678,12 +678,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		written, contextual := false, false
 		if p.TypeAnn == nil && !rest && i < len(contextTypes) && contextTypes[i] != nil {
 			pt, contextual = contextTypes[i], true
-			if ref, isRef := pt.(*soltype.RefType); isRef {
-				cp := *ref
-				cp.Lt = c.ctx.freshLifetime(lvl)
-				pt = &cp
-				c.addContextBorrow(&cp)
-			}
+			pt = c.contextBorrowCopy(pt, lvl)
 		} else {
 			pt, written = c.writtenParamType(declScope, p, lvl)
 		}
@@ -1995,13 +1990,40 @@ func (c *checker) wrapBorrow(e *ast.BorrowExpr, lvl int, sub soltype.Type, check
 		constrainable = false
 	}
 	lt := c.ctx.freshLifetime(lvl)
-	target := &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: inner}
+	target := c.borrowOf(e, lt, inner)
 	c.recordProv(target, e, BorrowExprOrigin)
-	if constrainable && !checked {
+	// borrowOf has already checked each borrow member of a union.
+	if constrainable && !checked && !isBorrowUnion(inner) {
 		c.constrain(e, sub, target)
 	}
 	c.recordType(e, target)
 	return target
+}
+
+// borrowOf returns the type of the borrow expression e over a value of type inner, at the
+// lifetime lt. A union is borrowed member by member, as DistributeRef describes, so
+// `&mut p` of `p: {x: number} | string` is `&mut {x: number} | string`.
+//
+// A union member that is itself a borrow is reborrowed. An immutable reborrow of an immutable
+// borrow is a copy, so it keeps that borrow's lifetime. Any other reborrow is taken at lt, and
+// the member is constrained against it, which reports a `&mut` over an immutable borrow.
+func (c *checker) borrowOf(e *ast.BorrowExpr, lt soltype.Lifetime, inner soltype.RefInner) soltype.Type {
+	union, isUnion := inner.(*soltype.UnionType)
+	if !isUnion {
+		return &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: inner}
+	}
+	members := make([]soltype.Type, len(union.Types))
+	for i, member := range union.Types {
+		members[i] = member
+		held, isRef := member.(*soltype.RefType)
+		if !isRef || (!e.Mut && !held.Mut) {
+			continue
+		}
+		reborrow := &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: held.Inner}
+		c.constrain(e, held, reborrow)
+		members[i] = reborrow
+	}
+	return soltype.DistributeRef(&soltype.RefType{Mut: e.Mut, Lt: lt, Inner: &soltype.UnionType{Types: members}})
 }
 
 // inferBorrowOfMember types `&obj.f` and `&mut obj.f`, plus the constant-string
@@ -2067,8 +2089,11 @@ func (c *checker) inferBorrowOfMember(scope *Scope, lvl int, e *ast.BorrowExpr, 
 	// needs a `mut` binding, which ownedMutation checks, and then asks the receiver only to
 	// hold the field.
 	ownedMut := e.Mut && c.ownedMutation(e, recv, obj.place)
-	_, _, recvLt := soltype.UnwrapRef(recv)
-	recvCarrier := soltype.CarrierOf(recv)
+	recvCarrier, _, recvLts := unwrapBorrows(recv)
+	var recvLt soltype.Lifetime
+	if len(recvLts) > 0 {
+		recvLt = c.ctx.joinLifetimes(lvl, recvLts)
+	}
 	// Read-after-write cache. A usage-inferred receiver may carry a recorded
 	// write for this field. Take the cached value as the field's static shape
 	// so the explicit borrow uses the same precise type the implicit read
@@ -2135,20 +2160,23 @@ func (c *checker) inferBorrowOfMember(scope *Scope, lvl int, e *ast.BorrowExpr, 
 	if lt == nil {
 		lt = c.ctx.freshLifetime(lvl)
 	}
-	target := &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: inner}
-	if fieldBorrow != nil {
+	var target soltype.Type
+	if fieldBorrow == nil {
+		target = c.borrowOf(e, lt, inner)
+	} else {
 		// A field that holds a borrow lends its referent, so `&obj.f` with `f: &'a T`
 		// borrows T rather than the borrow in `f`.
-		target = &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: fieldBorrow.Inner}
+		lent := &soltype.RefType{Mut: e.Mut, Lt: lt, Inner: fieldBorrow.Inner}
+		target = lent
 		switch {
 		case !e.Mut && !fieldBorrow.Mut:
 			// An immutable borrow can be copied, so the result keeps the field's lifetime
 			// and outlives the receiver, as `f` itself does.
-			target.Lt = fieldBorrow.Lt
+			lent.Lt = fieldBorrow.Lt
 		default:
 			// The result borrows through the borrow in `f`, so it cannot outlive that
 			// borrow, and a `&mut obj.f` needs `f` to hold a mutable borrow.
-			c.constrain(e, fieldBorrow, target)
+			c.constrain(e, fieldBorrow, lent)
 		}
 	}
 	c.recordProv(target, e, BorrowExprOrigin)
@@ -2159,7 +2187,7 @@ func (c *checker) inferBorrowOfMember(scope *Scope, lvl int, e *ast.BorrowExpr, 
 	c.recordType(accessNode, c.fieldReadBorrow(fieldVar, recv, propName, lvl))
 	// An optional field may be absent, so its borrow is the borrow or `undefined`, the same
 	// value fieldReadBorrow gives an unwritten read of the field.
-	var result soltype.Type = target
+	result := target
 	if prop, declared := c.declaredField(recv, propName); declared && prop.Optional {
 		result = newUnion(nil, []soltype.Type{target, &soltype.UndefinedType{}})
 	}
@@ -2703,15 +2731,19 @@ func (c *checker) checkArgsAgainstParams(
 // ImplicitBorrowArgError reports. The mutable borrow keeps the parameter check from also
 // reporting the argument as immutable.
 func (c *checker) implicitMutBorrow(src ast.Expr, srcT, dest soltype.Type) soltype.Type {
-	ref, ok := dest.(*soltype.RefType)
-	if !ok || !ref.Mut || ref.Lt == nil || !c.info.mutPlaces.Contains(src) || holdsBorrow(srcT) {
+	if !c.info.mutPlaces.Contains(src) || holdsBorrow(srcT) {
+		return srcT
+	}
+	borrows := borrowMembers(dest)
+	mut := slices.IndexFunc(borrows, func(ref *soltype.RefType) bool { return ref.Mut })
+	if mut < 0 {
 		return srcT
 	}
 	inner, ok := srcT.(soltype.RefInner)
 	if !ok {
 		return srcT
 	}
-	return &soltype.RefType{Mut: true, Lt: ref.Lt, Inner: inner}
+	return soltype.NewRef(true, borrows[mut].Lt, inner)
 }
 
 // inferCallArgs types a call's arguments left to right, the ONE place either call path does so.
@@ -3342,8 +3374,9 @@ type unionFieldWrite struct {
 // unionWriteReceiver returns the union a write of field name through recv lands on. It reports
 // true when recv is a union with at least two members other than `undefined` and `null`, and
 // each of those members declares name as a property. It reports false for any other receiver,
-// including a union with a member that lacks the field. A borrow is looked through, and an
-// inference variable reads as the type writeReceiverCarrier returns.
+// including a union with a member that lacks the field or that is an immutable borrow. A
+// mutable borrow is looked through, and an inference variable reads as the type
+// writeReceiverCarrier returns.
 func (c *checker) unionWriteReceiver(name string, recv soltype.Type) (unionFieldWrite, bool) {
 	carrier, found := c.writeReceiverCarrier(recv)
 	if !found {
@@ -3358,6 +3391,12 @@ func (c *checker) unionWriteReceiver(name string, recv soltype.Type) (unionField
 		switch m.(type) {
 		case *soltype.UndefinedType, *soltype.NullType:
 			continue
+		}
+		if ref, isRef := m.(*soltype.RefType); isRef {
+			if !ref.Mut {
+				return unionFieldWrite{}, false
+			}
+			m = ref.Inner
 		}
 		elem, found := c.writeMember(name, m)
 		prop, isProp := elem.(*soltype.PropertyElem)
@@ -4642,6 +4681,37 @@ func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Ty
 		return newUnion(nil, []soltype.Type{borrow, &soltype.UndefinedType{}})
 	}
 	return fieldVar
+}
+
+// contextBorrowCopy returns t with its borrow at a fresh lifetime, and adds that borrow to
+// contextBorrows. The borrow members of a union share one fresh lifetime for each lifetime
+// they have in t, so `&'a A | &'a B` stays a borrow at a single lifetime. Any other t is
+// returned as it is.
+func (c *checker) contextBorrowCopy(t soltype.Type, lvl int) soltype.Type {
+	fresh := map[soltype.Lifetime]soltype.Lifetime{}
+	copyBorrow := func(t soltype.Type) soltype.Type {
+		ref, isRef := t.(*soltype.RefType)
+		if !isRef {
+			return t
+		}
+		lt, ok := fresh[ref.Lt]
+		if !ok {
+			lt = c.ctx.freshLifetime(lvl)
+			fresh[ref.Lt] = lt
+		}
+		cp := &soltype.RefType{Mut: ref.Mut, Lt: lt, Inner: ref.Inner}
+		c.addContextBorrow(cp)
+		return cp
+	}
+	union, isUnion := t.(*soltype.UnionType)
+	if !isUnion || !hasBorrowMember(union) {
+		return copyBorrow(t)
+	}
+	members := make([]soltype.Type, len(union.Types))
+	for i, member := range union.Types {
+		members[i] = copyBorrow(member)
+	}
+	return &soltype.UnionType{Types: members}
 }
 
 // addContextBorrow adds ref to contextBorrows.

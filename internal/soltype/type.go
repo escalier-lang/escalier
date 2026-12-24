@@ -950,17 +950,19 @@ type RefType struct {
 //
 // M4 admits ObjectType / TupleType / TypeVarType. The TypeVarType arm covers a
 // borrow whose content is still an inference variable; the content invariant — that
-// it resolves to a borrowable type — is checked at constrain time. UnionType and
-// IntersectionType join as RefInner so `&(A | B)` is one borrow over a union
-// pointee, with a single lifetime and mutability for the whole value rather than
-// `&A | &B` with independent lifetimes. A union or intersection must have uniform
+// it resolves to a borrowable type — is checked at constrain time. UnionType is a
+// RefInner so a borrow whose pointee becomes a union can be built, and DistributeRef then
+// moves the borrow onto each member. A borrow whose pointee is an alias of a union keeps
+// the alias's name instead. IntersectionType joins as a RefInner so `&(A & B)` is one
+// borrow over an intersection. A union or intersection must have uniform
 // ownership. A borrowed member beside an owned one has no single owned-or-borrowed
 // verdict and is rejected at the inference join where it forms. ClassType is a
 // RefInner too, so a `mut 'a Point` borrows a class instance. AliasType is a
 // RefInner as well, so a `mut 'a Point` over a type alias borrows through the same
 // machinery. RecursiveType joins them for the same reason an AliasType does: a μ-knot over an
 // object is a borrowable value, and admitting it keeps RefType.Accept from peeling the `mut`
-// wrapper off a borrow whose inner coalesced to a knot. SelfType is a RefInner because it
+// wrapper off a borrow whose inner coalesced to a knot. RecursiveVarType joins so a knot can
+// hold a borrow of itself, as `μX0.{next: &X0}` does. SelfType is a RefInner because it
 // stands for a class instance, so `&Self` borrows the receiver's own class. GeneratorType is
 // a RefInner because a generator is a stateful object, so `mut Generator<Y, R, N>` borrows
 // one the way `mut Point` borrows a class instance. SkolemType is a RefInner because it
@@ -979,6 +981,7 @@ func (*IntersectionType) isRefInner() {}
 func (*ClassType) isRefInner()        {}
 func (*AliasType) isRefInner()        {}
 func (*RecursiveType) isRefInner()    {}
+func (*RecursiveVarType) isRefInner() {}
 func (*SelfType) isRefInner()         {}
 func (*GeneratorType) isRefInner()    {}
 func (*SkolemType) isRefInner()       {}

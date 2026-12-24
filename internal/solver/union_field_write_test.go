@@ -260,5 +260,5 @@ func TestUnionFieldWriteSignature(t *testing.T) {
 type C = {kind: "c", a: number}
 fn f(q: &mut (A | C), v) { q.a = v }`)
 	require.Empty(t, errs)
-	require.Equal(t, "fn (q: &mut (A | C), v: number) -> undefined", values["f"])
+	require.Equal(t, "fn (q: &mut A | &mut C, v: number) -> undefined", values["f"])
 }

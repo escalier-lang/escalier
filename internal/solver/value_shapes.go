@@ -18,6 +18,55 @@ func isBorrowType(t soltype.Type) bool {
 	return ok && r.Lt != nil
 }
 
+// borrowMembers returns the borrows a value of type t may be: t itself when it is a borrow,
+// and the members of a union that are borrows. It returns nil for any other type.
+func borrowMembers(t soltype.Type) []*soltype.RefType {
+	members := []soltype.Type{t}
+	if u, isUnion := t.(*soltype.UnionType); isUnion {
+		members = u.Types
+	}
+	var out []*soltype.RefType
+	for _, m := range members {
+		if ref, isRef := m.(*soltype.RefType); isRef && ref.Lt != nil {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// isBorrowUnion reports whether t is a union with at least one borrow member and no owned one,
+// as `&A | &B` and `&A | string` are.
+func isBorrowUnion(t soltype.Type) bool {
+	u, isUnion := t.(*soltype.UnionType)
+	if !isUnion || !hasBorrowMember(u) {
+		return false
+	}
+	return !slices.ContainsFunc(u.Types, func(m soltype.Type) bool {
+		_, borrowable := m.(soltype.RefInner)
+		return borrowable
+	})
+}
+
+// unwrapBorrows is soltype.UnwrapRef for a type that may be a union of borrows. It returns the
+// type t borrows, whether every borrow in t is mutable, and the borrows' lifetimes. A value-type
+// member of a union is kept, so `&'a A | string` unwraps to `A | string`. When t is not a
+// borrow it returns t, false and no lifetimes.
+func unwrapBorrows(t soltype.Type) (inner soltype.Type, mut bool, lts []soltype.Lifetime) {
+	if !isBorrowUnion(t) {
+		inner, mut, lt := soltype.UnwrapRef(t)
+		if lt != nil {
+			lts = []soltype.Lifetime{lt}
+		}
+		return inner, mut, lts
+	}
+	mut = true
+	for _, ref := range borrowMembers(t) {
+		mut = mut && ref.Mut
+		lts = append(lts, ref.Lt)
+	}
+	return peelBorrows(t), mut, lts
+}
+
 // isReferenceShaped reports whether t is a reference-shaped value: an object, tuple, class
 // instance, borrow, owned RefType, or type-parameter variable. Any other type is a value type,
 // which copies: a primitive, a function, or a promise. An alias or interface is decided by

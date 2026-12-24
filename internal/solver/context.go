@@ -155,6 +155,10 @@ type Context struct {
 	// so a stale entry cannot make a constraint wrong.
 	aliasInterns map[string]*soltype.AliasType
 
+	// borrowInterns maps the rendered form of a type that holds borrows, its lifetimes included,
+	// to one representative. internBorrow reads and fills it.
+	borrowInterns map[string]soltype.Type
+
 	// uniformKnots memoizes, per alias name, the μ-knot the regular-tree check proves for the
 	// instantiations one level into that alias's recursion, or a zero entry when it proves none.
 	// Nearly every alias memoizes the zero entry, so a reference pays one map lookup and nothing
@@ -376,6 +380,22 @@ func (c *Context) internAlias(at *soltype.AliasType) *soltype.AliasType {
 	}
 	c.aliasInterns[k] = at
 	return at
+}
+
+// internBorrow returns the shared representative for t, minting one on first sight. Two types
+// that render identically, their lifetimes included, map to one pointer, the way internAlias
+// maps two references to one alias instantiation. The representative denotes the same type as t,
+// so a caller may check a constraint against it in t's place.
+func (c *Context) internBorrow(t soltype.Type) soltype.Type {
+	k := soltype.PrintWithLifetimeIDs(c.erasePhantomArgs(t))
+	if rep, ok := c.borrowInterns[k]; ok {
+		return rep
+	}
+	if c.borrowInterns == nil {
+		c.borrowInterns = map[string]soltype.Type{}
+	}
+	c.borrowInterns[k] = t
+	return t
 }
 
 // aliasDef returns the registered AliasDef for a qualified alias name, or ok=false

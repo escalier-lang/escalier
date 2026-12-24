@@ -27,12 +27,12 @@ func TestInferRefUnion(t *testing.T) {
 		{
 			name: "immutable borrow over a union",
 			src:  `fn f(p: &({a: number} | {b: number})) -> &({a: number} | {b: number}) { return p }`,
-			want: "fn <'a>(p: &'a ({a: number} | {b: number})) -> &'a ({a: number} | {b: number})",
+			want: "fn <'a>(p: &'a {a: number} | &'a {b: number}) -> &'a {a: number} | &'a {b: number}",
 		},
 		{
 			name: "mutable borrow over a union",
 			src:  `fn f(p: &mut ({a: number} | {b: number})) -> &mut ({a: number} | {b: number}) { return p }`,
-			want: "fn <'a>(p: &'a mut ({a: number} | {b: number})) -> &'a mut ({a: number} | {b: number})",
+			want: "fn <'a>(p: &'a mut {a: number} | &'a mut {b: number}) -> &'a mut {a: number} | &'a mut {b: number}",
 		},
 		{
 			// A `mut` binding of a union keeps the union as its type.
@@ -384,7 +384,7 @@ func TestBorrowUnionLeafBindsAsBorrow(t *testing.T) {
   val {x: v} = p else { return 0 }
   return 0
 }`,
-			want: "&({a: number} | {b: string})",
+			want: "&{a: number} | &{b: string}",
 		},
 		{
 			// A member that is itself a union flattens into the peeled union, so narrowing sees
@@ -394,7 +394,7 @@ func TestBorrowUnionLeafBindsAsBorrow(t *testing.T) {
   val {x: v} = p else { return 0 }
   return 0
 }`,
-			want: "&({a: number} | {b: number} | {c: number})",
+			want: "&{a: number} | &{b: number} | &{c: number}",
 		},
 		{
 			// A tuple element takes the same elementwise read an object field does, so an element
@@ -404,7 +404,7 @@ func TestBorrowUnionLeafBindsAsBorrow(t *testing.T) {
   val [v, s] = p else { return 0 }
   return 0
 }`,
-			want: "&({a: number} | {b: number})",
+			want: "&{a: number} | &{b: number}",
 		},
 		{
 			// An owned member carries no lifetime, so it is a value rather than a borrow and

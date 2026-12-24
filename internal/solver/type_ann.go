@@ -1608,7 +1608,7 @@ func (c *checker) resolveRefTypeAnn(scope *Scope, ta *ast.RefTypeAnn, lvl int) (
 	// The lazy deep-mut form stores `&mut {a: {x}}` verbatim. The deep-mut rule is
 	// applied at access and constrain time rather than by rewriting the pointee's
 	// children here.
-	t := &soltype.RefType{Mut: ta.Mut, Lt: lt, Inner: ri}
+	t := soltype.DistributeRef(&soltype.RefType{Mut: ta.Mut, Lt: lt, Inner: ri})
 	c.recordProv(t, ta, AnnotationType)
 	return t, true
 }

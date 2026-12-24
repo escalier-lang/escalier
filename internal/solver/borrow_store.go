@@ -1,6 +1,8 @@
 package solver
 
 import (
+	"slices"
+
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
@@ -77,12 +79,12 @@ type storeEdge struct {
 func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam) []storeEdge {
 	var sources, targets []int
 	classify := func(i int, t soltype.Type) {
-		ref, isRef := t.(*soltype.RefType)
-		if !isRef || ref.Lt == nil {
+		borrows := borrowMembers(t)
+		if len(borrows) == 0 {
 			return
 		}
 		sources = append(sources, i)
-		if ref.Mut {
+		if slices.ContainsFunc(borrows, func(ref *soltype.RefType) bool { return ref.Mut }) {
 			targets = append(targets, i)
 		}
 	}
@@ -103,8 +105,7 @@ func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam)
 
 	var out []storeEdge
 	for _, j := range targets {
-		dst := storeTargetType(fn, self, j)
-		sites, targetTruncated := lifetimeSites(ctx, dst.Inner)
+		sites, targetTruncated := lifetimeSites(ctx, storeTargetType(fn, self, j))
 		if len(sites) == 0 && !targetTruncated {
 			continue
 		}
@@ -121,9 +122,9 @@ func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam)
 				out = append(out, storeEdge{arg: i, target: j, direct: true})
 				continue
 			}
-			src, isRef := storeSourceType(fn, self, i).(*soltype.RefType)
+			src := storeSourceType(fn, self, i)
 			for _, lv := range sourceLts[i] {
-				direct := isRef && src.Lt == soltype.Lifetime(lv)
+				direct := isOwnBorrowLifetime(src, lv)
 				for _, path := range sites[lv] {
 					out = append(out, storeEdge{arg: i, target: j, path: path, direct: direct})
 				}
@@ -181,9 +182,8 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 			out = append(out, returnEdge{arg: i, direct: true})
 			return
 		}
-		src, isRef := own.(*soltype.RefType)
 		for _, lv := range lts {
-			direct := isRef && src.Lt == soltype.Lifetime(lv)
+			direct := isOwnBorrowLifetime(own, lv)
 			for _, site := range retLts {
 				// A body-carrying function shares no variable between a parameter and its
 				// return. Instantiating it gives the return's lifetime the parameter's as a
@@ -252,12 +252,25 @@ func storeSourceType(fn *soltype.FuncType, self *soltype.FuncParam, i int) solty
 	return fn.Params[i].Type
 }
 
-// storeTargetType returns the referent-carrying type at target position j.
-func storeTargetType(fn *soltype.FuncType, self *soltype.FuncParam, j int) *soltype.RefType {
-	if j == selfIndex {
-		return self.Type.(*soltype.RefType)
+// storeTargetType returns the type a store at target position j writes into, which is the
+// referent of the position's mutable borrow. A union of borrows is written through each of its
+// mutable members, so it returns the union of their referents.
+func storeTargetType(fn *soltype.FuncType, self *soltype.FuncParam, j int) soltype.Type {
+	var referents []soltype.Type
+	for _, ref := range borrowMembers(storeSourceType(fn, self, j)) {
+		if ref.Mut {
+			referents = append(referents, ref.Inner)
+		}
 	}
-	return fn.Params[j].Type.(*soltype.RefType)
+	return newUnion(nil, referents)
+}
+
+// isOwnBorrowLifetime reports whether lv is the lifetime of a borrow a value of type t may be,
+// rather than one written inside its referent.
+func isOwnBorrowLifetime(t soltype.Type, lv *soltype.LifetimeVar) bool {
+	return slices.ContainsFunc(borrowMembers(t), func(ref *soltype.RefType) bool {
+		return ref.Lt == soltype.Lifetime(lv)
+	})
 }
 
 // storeIsPossible reports whether some source could store into some target. It rules out the
