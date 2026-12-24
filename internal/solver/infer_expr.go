@@ -1875,21 +1875,21 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 		}
 	}
 	if !e.Mut {
-		sub, absent := c.stripUndefinedFromElementRead(e.Arg, c.inferExpr(scope, lvl, e.Arg))
-		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), absent)
+		sub, hadUndefined := c.stripUndefinedFromElementRead(e.Arg, c.inferExpr(scope, lvl, e.Arg))
+		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), hadUndefined)
 	}
 	// A `&mut` borrow mutates what it borrows, so an owned layer of a binding needs a `mut`
 	// binding, which ownedMutation checks. The borrow then lends exactly the operand's
 	// own shape, so nothing is left to constrain.
 	sub, place := c.inferPlace(scope, lvl, e.Arg)
-	sub, absent := c.stripUndefinedFromElementRead(e.Arg, sub)
-	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), absent)
+	sub, hadUndefined := c.stripUndefinedFromElementRead(e.Arg, sub)
+	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), hadUndefined)
 }
 
 // stripUndefinedFromElementRead returns t, the type of the read e, without its `undefined` when
-// e reads an element the receiver may not hold, and reports whether it did. Any other t is
+// e reads an element the receiver may not hold. hadUndefined is true in that case. Any other t is
 // returned as it is, and so is an element that is only ever `undefined`.
-func (c *checker) stripUndefinedFromElementRead(e ast.Expr, t soltype.Type) (soltype.Type, bool) {
+func (c *checker) stripUndefinedFromElementRead(e ast.Expr, t soltype.Type) (elem soltype.Type, hadUndefined bool) {
 	index, isIndex := e.(*ast.IndexExpr)
 	if !isIndex || c.absentReads == nil || !c.absentReads.Contains(index) {
 		return t, false
