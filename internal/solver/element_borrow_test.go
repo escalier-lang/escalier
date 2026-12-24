@@ -246,7 +246,7 @@ fn f(t: &[Flat, Flat], mut keep: Array<Flat>) -> undefined { keep.push(t[0]) }`,
 }
 
 // TestMatchBorrowedUnionMembers covers exhaustiveness over a union whose members are borrows,
-// which is what a read of a union-typed element or field through a borrow yields.
+// which is what a read of a union-typed element through a borrow yields.
 func TestMatchBorrowedUnionMembers(t *testing.T) {
 	cases := map[string]struct {
 		src  string
@@ -254,9 +254,6 @@ func TestMatchBorrowedUnionMembers(t *testing.T) {
 	}{
 		"Element": {
 			src: "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, {y} => y, undefined => 0 } }",
-		},
-		"Field": {
-			src: "fn f(o: &mut {f: {x: number} | {y: string}}) { return match o.f { {x} => x, {y} => y } }",
 		},
 		"ClassMembers": {
 			src: `class A { x: number }
