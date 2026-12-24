@@ -2439,10 +2439,13 @@ func (c *Context) constrainDistributedBorrow(sub, super soltype.Type, seen *seen
 	subRef, subIsRef := sub.(*soltype.RefType)
 	superRef, superIsRef := super.(*soltype.RefType)
 	if subIsRef && subRef.Lt != nil && isFreeVar(subRef.Inner) {
-		// A variable that holds a value may fit one member, as `&mut {x: number} | undefined`
-		// takes a `&mut v` with v `{x: number}`. The union-super rule tries that first. So it does
-		// when a `&mut v` has one borrow it can be, since v would otherwise equal a type that
-		// includes the value types beside it.
+		// Two kinds of variable are left to the union-super rule, which tries each member:
+		//
+		//   - A variable that already holds a value may fit one member. With v `{x: number}`, a
+		//     `&mut v` fits `&mut {x: number} | undefined`.
+		//   - A `&mut v` checked against a union with one borrow member can only be that member.
+		//     Relating v to the whole union would make v equal to `{x: number} | undefined`,
+		//     since `&mut` is invariant in v.
 		v := subRef.Inner.(*soltype.TypeVarType)
 		oneChoice := subRef.Mut && len(borrowMembers(super)) == 1
 		if len(v.LowerBounds) == 0 && !oneChoice {
