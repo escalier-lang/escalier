@@ -431,3 +431,40 @@ func TestMatchOverUnionOfBorrows(t *testing.T) {
 		})
 	}
 }
+
+// TestBorrowOfUnionTellsApartSameNamedTypes asserts that a check of a borrow of a union alias
+// is decided by its own type arguments when an earlier check read the same way in source.
+func TestBorrowOfUnionTellsApartSameNamedTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "TypeParameters",
+			src: `type Box<T> = {v: T} | string
+val f: fn <T: {n: number}>(q: &'static Box<T>) -> &{v: {n: number}} | string = fn (q) { return q }
+val g: fn <T: {s: string}>(q: &'static Box<T>) -> &{v: {n: number}} | string = fn (q) { return q }`,
+			want: []string{"3:80-3:99: cannot constrain object <: object | string"},
+		},
+		{
+			name: "TypeofValues",
+			src: `type Box<T> = {v: T} | string
+fn f() {
+	val x = {n: 1}
+	val inner = fn (q: &'static Box<typeof x>) -> &{v: {n: number}} | string { return q }
+}
+fn g() {
+	val x = {s: "a"}
+	val inner = fn (q: &'static Box<typeof x>) -> &{v: {n: number}} | string { return q }
+}`,
+			want: []string{"8:84-8:85: cannot constrain object <: object | string"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
