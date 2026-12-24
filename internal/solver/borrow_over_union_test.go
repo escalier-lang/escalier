@@ -405,3 +405,29 @@ fn f() {
 		})
 	}
 }
+
+// TestMatchOverUnionOfBorrows asserts that a `match` over a union read through a borrow needs a
+// branch for each member and no more.
+func TestMatchOverUnionOfBorrows(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "EveryMember",
+			src:  "fn f(o: &mut {f: {x: number} | {y: string}}) { return match o.f { {x} => x, {y} => y } }",
+		},
+		{
+			name: "MissingMember",
+			src:  "fn f(o: &mut {f: {x: number} | {y: string}}) { return match o.f { {x} => x } }",
+			want: []string{"1:55-1:77: match is not exhaustive; add a branch for `{y: string}`"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
