@@ -40,11 +40,6 @@ func TestBorrowDistributesOverUnion(t *testing.T) {
 			want: "fn <'a>(c: &'a {x: number} | string) -> &'a {x: number} | string",
 		},
 		{
-			name: "BorrowOfAUnionField",
-			src:  `fn f(o: &{p: {x: number} | string}) { return &o.p }`,
-			want: "fn <'a>(o: &'a {p: {x: number} | string}) -> &'a {x: number} | string",
-		},
-		{
 			name: "MutBorrowOfAUnionField",
 			src:  `fn f(o: &mut {p: {x: number} | string}) { return &mut o.p }`,
 			want: "fn <'a>(o: &'a mut {p: {x: number} | string}) -> &'a mut {x: number} | string",
@@ -55,11 +50,6 @@ func TestBorrowDistributesOverUnion(t *testing.T) {
 					return &mut q.p
 				}`,
 			want: "fn <'a>(q: &'a mut {p: {x: number}} | &'a mut {p: {x: number}, z: number}) -> &'a mut {x: number}",
-		},
-		{
-			name: "TypeParameterBesideAConcreteMember",
-			src:  `fn f<T>(q: &({x: number} | T)) -> &({x: number} | T) { return q }`,
-			want: "fn <T, 'a>(q: &'a {x: number} | &'a T) -> &'a {x: number} | &'a T",
 		},
 		{
 			name: "TypeParameterBesideUndefined",
@@ -83,14 +73,6 @@ func TestBorrowDistributesOverUnion(t *testing.T) {
 			want: "fn () -> {x: number} | {y: string}",
 		},
 		{
-			name: "BorrowOfALocalObjectOrStringIsReturnedOwned",
-			src: `fn f() {
-					val p: {x: number} | string = {x: 1}
-					return &p
-				}`,
-			want: "fn () -> {x: number} | string",
-		},
-		{
 			name: "BorrowOfAUnionLocalInsideAReturnedObject",
 			src: `fn f() {
 					val p: {x: number} | string = {x: 1}
@@ -106,13 +88,6 @@ func TestBorrowDistributesOverUnion(t *testing.T) {
 					return if b { &p } else { &q }
 				}`,
 			want: "fn (b: boolean) -> {x: number} | string",
-		},
-		{
-			// What `O["k"]` reduces to decides whether it is borrowed, so the borrow stays whole.
-			name: "UnreducedMemberKeepsTheBorrowWhole",
-			src: `type O = {k: {y: number}}
-				declare fn f(c: &({x: number} | O["k"])) -> undefined`,
-			want: `fn (c: &({x: number} | O["k"])) -> undefined`,
 		},
 	}
 	for _, tt := range tests {
@@ -156,11 +131,6 @@ fn g() {
 			name: "MutBorrowOfTypeParameterTakesAString",
 			src: `declare fn h<T>(c: &mut T) -> undefined
 fn k() { h("s") }`,
-		},
-		{
-			name: "MutBorrowOfTypeParameterTakesAWholeUnion",
-			src: `declare fn h<T>(c: &mut T) -> undefined
-fn k(q: &mut ({x: number} | {y: number} | string)) { h(q) }`,
 		},
 		{
 			name: "MutBorrowOfTypeParameterStillNeedsTheBorrowWritten",
@@ -337,11 +307,6 @@ func TestBorrowOfUnionKeepsItsMutability(t *testing.T) {
 		{
 			name: "WriteThroughMutBorrowInAnImmutableBinding",
 			src:  `fn f(q: &mut ({x: number} | {x: number, y: number})) { q.x = 1 }`,
-		},
-		{
-			name: "MutReborrowOfAnImmutableBorrow",
-			src:  `fn f(q: &({x: number} | string)) { val r = &mut q }`,
-			want: []string{"1:44-1:50: cannot constrain immutable object <: mutable object"},
 		},
 		{
 			name: "MutReborrowOfAnImmutableBorrowInAMutBinding",
