@@ -336,9 +336,9 @@ fn f(arr: &Array<{x: number}>, i: number) { if val p = &arr[i] { h(p) } }`,
 	}
 }
 
-// TestElementReadCopiesValueAlias covers an element or a field whose type is an alias of a
+// TestReadThroughBorrowCopiesValueAlias covers an element or a field whose type is an alias of a
 // value type or a function. A read through a borrow copies it.
-func TestElementReadCopiesValueAlias(t *testing.T) {
+func TestReadThroughBorrowCopiesValueAlias(t *testing.T) {
 	cases := map[string]struct {
 		src  string
 		want string
