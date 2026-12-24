@@ -1875,21 +1875,21 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 		}
 	}
 	if !e.Mut {
-		sub, absent := c.borrowedElement(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg))
-		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), absent)
+		sub, hadUndefined := c.borrowedElement(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg))
+		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), hadUndefined)
 	}
 	// A `&mut` borrow mutates what it borrows, so an owned layer of a binding needs a `mut`
 	// binding, which ownedMutation checks. The borrow then lends exactly the operand's
 	// own shape, so nothing is left to constrain.
 	sub, place := c.inferPlace(scope, lvl, e.Arg)
-	sub, absent := c.borrowedElement(lvl, e.Arg, sub)
-	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), absent)
+	sub, hadUndefined := c.borrowedElement(lvl, e.Arg, sub)
+	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), hadUndefined)
 }
 
 // borrowedElement returns what `&arg` or `&mut arg` borrows when `arg` reads an element, where t
 // is the type of the read.
 //
-// A read that may find no element has its `undefined` removed, and mayBeAbsent is true. The
+// A read that may find no element has its `undefined` removed, and hadUndefined is true. The
 // caller adds it back beside the borrow.
 //
 // A lent element typed as a union is returned as one borrow of the whole element. A read of
@@ -1897,16 +1897,16 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 // this returns `&'a ({x: number} | string)`. The borrow is `&mut` when every borrow in t is.
 //
 // Any other t is returned as it is.
-func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem soltype.Type, mayBeAbsent bool) {
+func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem soltype.Type, hadUndefined bool) {
 	index, isIndex := arg.(*ast.IndexExpr)
 	if !isIndex {
 		return t, false
 	}
 	read := c.elementReads[index]
-	t, mayBeAbsent = c.stripUndefinedFromElementRead(index, t)
+	t, hadUndefined = c.stripUndefinedFromElementRead(index, t)
 	u, isUnion := t.(*soltype.UnionType)
 	if !isUnion || !read.lent {
-		return t, mayBeAbsent
+		return t, hadUndefined
 	}
 	mut := true
 	var lts []soltype.Lifetime
@@ -1918,15 +1918,15 @@ func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem s
 	}
 	inner, ok := peelBorrows(t).(soltype.RefInner)
 	if !ok {
-		return t, mayBeAbsent
+		return t, hadUndefined
 	}
-	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, mayBeAbsent
+	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, hadUndefined
 }
 
 // stripUndefinedFromElementRead returns t, the type of the read e, without its `undefined` when
-// e reads an element the receiver may not hold, and reports whether it did. Any other t is
+// e reads an element the receiver may not hold. hadUndefined is true in that case. Any other t is
 // returned as it is, and so is an element that is only ever `undefined`.
-func (c *checker) stripUndefinedFromElementRead(e ast.Expr, t soltype.Type) (soltype.Type, bool) {
+func (c *checker) stripUndefinedFromElementRead(e ast.Expr, t soltype.Type) (elem soltype.Type, hadUndefined bool) {
 	index, isIndex := e.(*ast.IndexExpr)
 	if !isIndex || !c.elementReads[index].mayBeAbsent {
 		return t, false
