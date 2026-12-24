@@ -134,10 +134,16 @@ func PrintQualified(t Type) string {
 	return (&namedPrinter{qualify: true, symbolIDs: true, sortMembers: true}).printType(t)
 }
 
-// PrintWithLifetimeIDs renders a type like PrintQualified but shows every lifetime variable by
-// its id, so `&'l1 A` and `&'l2 A` render distinctly where PrintQualified gives `&A` for both.
-func PrintWithLifetimeIDs(t Type) string {
-	return (&namedPrinter{qualify: true, symbolIDs: true, sortMembers: true, lifetimeIDs: true}).printType(t)
+// PrintWithIDs renders a type like PrintQualified but also tells apart two types that differ
+// only in something PrintQualified shows by name or leaves out:
+//
+//   - A lifetime variable shows its id, so `&'l1 A` and `&'l2 A` differ.
+//   - A rigid type parameter shows its id, so the `T` of one function differs from the `T` of
+//     another.
+//   - A `typeof x` shows the type of `x`, so two values named `x` in different scopes differ
+//     when their types do.
+func PrintWithIDs(t Type) string {
+	return (&namedPrinter{qualify: true, symbolIDs: true, sortMembers: true, showIDs: true}).printType(t)
 }
 
 // printIdentity renders a type like Print but shows every unique symbol by its id, the
@@ -938,9 +944,8 @@ type namedPrinter struct {
 	// an identity key has to give both one key. Plain Print leaves it false and shows the
 	// held order.
 	sortMembers bool
-	// lifetimeIDs renders a borrow's or a function's unnamed lifetime variable by its id
-	// rather than leaving it out.
-	lifetimeIDs bool
+	// showIDs renders what PrintWithIDs adds to a PrintQualified rendering.
+	showIDs bool
 	// maxDepth bounds how deep printType descends before it renders ElisionMark in place of a
 	// subtree. Zero, the value Print and PrintQualified leave, descends without limit. depth is
 	// the nesting of the node being rendered, counted from 0 at the root.
@@ -1062,7 +1067,7 @@ func (p *namedPrinter) borrowLifetimeName(lt Lifetime) string {
 				return name
 			}
 		}
-		if p.lifetimeIDs {
+		if p.showIDs {
 			return p.printLifetime(lt)
 		}
 		return ""
@@ -1304,6 +1309,9 @@ func (p *namedPrinter) printType(t Type) string {
 	case *TypeofType:
 		// `typeof x`, the value reference the source wrote. The resolved value type is not
 		// rendered — the query stays symbolic, so `keyof typeof x` prints as written.
+		if p.showIDs && t.Ty != nil {
+			return "typeof " + t.Ident + "#(" + p.printType(t.Ty) + ")"
+		}
 		return "typeof " + t.Ident
 	case *CondType:
 		// `if Check : Extends { Then } else { Else }`, the surface conditional-type syntax the
@@ -1390,6 +1398,9 @@ func (p *namedPrinter) printType(t Type) string {
 	case *SkolemType:
 		// A skolem renders under its source parameter name. A diagnostic's operands and
 		// a type parameter read inside its own function display one.
+		if p.showIDs {
+			return t.Name + "#" + strconv.Itoa(t.ID)
+		}
 		return t.Name
 	}
 	panic(fmt.Sprintf("printType: unhandled %T", t))

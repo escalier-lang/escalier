@@ -383,11 +383,11 @@ func (c *Context) internAlias(at *soltype.AliasType) *soltype.AliasType {
 }
 
 // internBorrow returns the shared representative for t, minting one on first sight. Two types
-// that render identically, their lifetimes included, map to one pointer, the way internAlias
+// that render identically under PrintWithIDs map to one pointer, the way internAlias
 // maps two references to one alias instantiation. The representative denotes the same type as t,
 // so a caller may check a constraint against it in t's place.
 func (c *Context) internBorrow(t soltype.Type) soltype.Type {
-	k := soltype.PrintWithLifetimeIDs(c.erasePhantomArgs(t))
+	k := soltype.PrintWithIDs(c.erasePhantomArgs(t))
 	if rep, ok := c.borrowInterns[k]; ok {
 		return rep
 	}
