@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"math"
 	"slices"
 
 	"github.com/escalier-lang/escalier/internal/soltype"
@@ -98,6 +99,19 @@ func (s tupleShape) atLength(c *Context, count int, open bool) (soltype.Type, bo
 // minLen returns how many values every tuple of the shape holds.
 func (s tupleShape) minLen() int { return len(s.prefix) + len(s.suffix) }
 
+// `at` returns the union of the values position i may hold, and whether a tuple of the shape may
+// be too short to have the position. A position past the prefix holds a middle value, or a
+// suffix value when the middle is short enough. For `[A, ...Array<B>, C]`, position 1 holds
+// `B | C` and always exists, and position 2 holds `B | C` or is absent.
+func (s tupleShape) at(i int) (value soltype.Type, mayBeAbsent bool) {
+	if i < len(s.prefix) {
+		return s.prefix[i], false
+	}
+	reached := min(i-len(s.prefix)+1, len(s.suffix))
+	values := append([]soltype.Type{s.rest}, s.suffix[:reached]...)
+	return newUnion(nil, values), i >= s.minLen()
+}
+
 // variadicTail returns the element type of the `Array` a tuple element spreads, and false
 // for an element that is not such a spread.
 func (c *Context) variadicTail(elem soltype.Type) (soltype.Type, bool) {
@@ -145,15 +159,15 @@ func (c *Context) shapeOf(t *soltype.TupleType) (tupleShape, bool) {
 	return shape, true
 }
 
-// prefixPosition returns the position key names when it is an integer literal below n,
+// literalPosition returns the position `key` names when it is a non-negative integer literal,
 // and false for any other key.
-func prefixPosition(key soltype.Type, n int) (int, bool) {
+func literalPosition(key soltype.Type) (int, bool) {
 	lit, ok := key.(*soltype.LitType)
 	if !ok {
 		return 0, false
 	}
 	num, ok := lit.Lit.(*soltype.NumLit)
-	if !ok || num.Value < 0 || num.Value >= float64(n) || num.Value != float64(int(num.Value)) {
+	if !ok || num.Value < 0 || num.Value > math.MaxInt32 || num.Value != math.Trunc(num.Value) {
 		return 0, false
 	}
 	return int(num.Value), true

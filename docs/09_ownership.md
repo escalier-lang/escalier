@@ -578,13 +578,13 @@ structure the value owns.
 
 ```esc
 val mut g = build()
-g.peers[0].value = 20     // OK — mutable to the leaves
+if val p = &mut g.peers[0] { p.value = 20 }         // OK — mutable to the leaves
 
 val frozen = g            // freeze: consumes g, deeply immutable
-// frozen.peers[0].value = 5   // ERROR
+// if val p = &mut frozen.peers[0] { p.value = 5 }   // ERROR
 
 val mut thawed = frozen   // thaw: consumes frozen, mutable again
-thawed.peers[0].value = 7
+if val p = &mut thawed.peers[0] { p.value = 7 }
 ```
 
 Neither transition costs anything at runtime. The value is unchanged, and only the
@@ -596,9 +596,9 @@ tracking aliases across the freeze:
 
 ```esc
 val mut g = build()
-val first = g.peers[0]    // first: &mut Node — a live mutable path into the component
-val frozen = g            // ERROR: a mutable path into the component is still live
-first.value = 5           // the later use that keeps `first` live across the freeze
+val first = &mut g.peers[0]        // first: &mut Node | undefined — a live mutable path
+val frozen = g                     // ERROR: a mutable path into the component is still live
+if val p = first { p.value = 5 }   // the later use that keeps `first` live across the freeze
 ```
 
 Thawing is not a faithful inverse for a value that mixes mutable and immutable

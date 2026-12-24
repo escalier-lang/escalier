@@ -221,6 +221,12 @@ func TestVariadicTupleInference(t *testing.T) {
 			want: "fn (t: [...Array<string>, number]) -> number | string",
 		},
 		{
+			// Position 1 always exists, and holds the suffix value when the middle is empty.
+			name: "IndexThatMayReachTheSuffix",
+			src:  "fn f(t: [string, ...Array<number>, boolean]) { return t[1] }",
+			want: "fn (t: [string, ...Array<number>, boolean]) -> number | boolean",
+		},
+		{
 			name: "IterateAVariadicTuple",
 			src: `fn f(t: [number, ...Array<string>]) -> number | string {
 				var r: number | string = 0
@@ -255,11 +261,11 @@ func TestVariadicTupleInference(t *testing.T) {
 		},
 		{
 			name: "IndexPastThePrefix",
-			src: `fn f(xs: Array<number>) -> "a" | number {
+			src: `fn f(xs: Array<number>) -> number | undefined {
 				val ys = ["a", ...xs]
 				return ys[1]
 			}`,
-			want: `fn (xs: Array<number>) -> "a" | number`,
+			want: `fn (xs: Array<number>) -> number | undefined`,
 		},
 		{
 			name: "MemberOfAUnionOfVariadicTuples",

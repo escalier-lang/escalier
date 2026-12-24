@@ -1,0 +1,216 @@
+package solver
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestUncheckedArrayElement asserts that using an array element as though it is always present is
+// rejected, since the array may be too short to hold it.
+func TestUncheckedArrayElement(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want []string
+	}{
+		"FieldWrite": {
+			src:  "fn f(mut arr: Array<{x: number}>) { arr[0].x = 2 }",
+			want: []string{"1:37-1:49: cannot constrain undefined <: object"},
+		},
+		"FieldRead": {
+			src:  "fn f(arr: &Array<{x: number}>) -> number { return arr[0].x }",
+			want: []string{"1:51-1:59: cannot constrain undefined <: object"},
+		},
+		"NestedRead": {
+			src:  "fn f(arr: &Array<Array<number>>) { return arr[0][1] }",
+			want: []string{"1:43-1:52: cannot constrain undefined <: object"},
+		},
+		"NestedStore": {
+			src:  "fn f(arr: &mut Array<Array<number>>) { arr[0][1] = 2 }",
+			want: []string{"1:40-1:49: cannot constrain undefined <: object"},
+		},
+		"BorrowOfAValueElement": {
+			src:  "fn f(arr: &Array<number>) { val p = &arr[0] }",
+			want: []string{"1:37-1:44: Unsupported: borrow of a non-borrowable type"},
+		},
+		// A store fills the element, so its slot is the element type alone.
+		"StoreUndefined": {
+			src:  "fn f(arr: &mut Array<number>) { arr[0] = undefined }",
+			want: []string{"1:42-1:51: cannot constrain undefined <: number"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tc.src)
+			require.Equal(t, tc.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// TestCheckedArrayElement covers the forms that read and mutate an element of an owned array once
+// it is known to be there.
+func TestCheckedArrayElement(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want []string
+	}{
+		"ValElse": {
+			src: `fn f(mut arr: Array<{x: number}>) {
+	val p: &mut {x: number} = &mut arr[0] else { return }
+	p.x = 2
+}`,
+		},
+		"Match": {
+			src: "fn f(mut arr: Array<{x: number}>) { match &mut arr[0] { undefined => {}, p => { p.x = 2 } } }",
+		},
+		"NestedArray": {
+			src: `fn f(mut arr: Array<Array<{x: number}>>) {
+	if val inner = &mut arr[0] {
+		inner[1] = {x: 1}
+	}
+}`,
+		},
+		// The binding owns the array and its elements, so the binding's `mut` decides.
+		"MutMethodCall": {
+			src: `class P { x: number, bump(&mut self) -> undefined { self.x = 1 } }
+fn f(mut arr: Array<P>) { arr[0]?.bump() }`,
+		},
+		"ImmutableMethodCall": {
+			src: `class P { x: number, bump(&mut self) -> undefined { self.x = 1 } }
+fn f(arr: Array<P>) { arr[0]?.bump() }`,
+			want: []string{"2:23-2:35: cannot mutate 'arr' because its binding is immutable; declare it as `mut arr`"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tc.src)
+			require.Equal(t, tc.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// TestArrayReadThroughOperators asserts that an array read may be `undefined` however the types
+// of the array and the key are written.
+func TestArrayReadThroughOperators(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want string
+	}{
+		"IndexedAccessTarget": {
+			src: `type O = {items: Array<string>}
+fn f(xs: O["items"], i: number) { return xs[i] }`,
+			want: `fn (xs: O["items"], i: number) -> string | undefined`,
+		},
+		"IndexedAccessKey": {
+			src: `type O = {i: number}
+fn f(xs: Array<string>, i: O["i"]) { return xs[i] }`,
+			want: `fn (xs: Array<string>, i: O["i"]) -> string | undefined`,
+		},
+		"UnionKey": {
+			src:  "fn f(xs: Array<string>, i: 0 | 1) { return xs[i] }",
+			want: "fn (xs: Array<string>, i: 0 | 1) -> string | undefined",
+		},
+		"UnionTarget": {
+			src:  "fn f(xs: Array<string> | [number], i: 0) { return xs[i] }",
+			want: "fn (xs: Array<string> | [number], i: 0) -> string | number | undefined",
+		},
+		"VariadicTupleTarget": {
+			src:  "fn f(t: [string, ...Array<number>], i: number) { return t[i] }",
+			want: "fn (t: [string, ...Array<number>], i: number) -> string | number | undefined",
+		},
+		"IntersectionTarget": {
+			src:  "fn f(xs: Array<string> & {foo: number}, i: number) { return xs[i] }",
+			want: "fn (xs: Array<string> & {foo: number}, i: number) -> string | undefined",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			values, _, errs := inferSource(t, tc.src)
+			require.Empty(t, messagesWithSpan(t, errs))
+			require.Equal(t, tc.want, values["f"])
+		})
+	}
+}
+
+// TestNullableBorrowPattern asserts that a pattern leaf bound out of a borrow that may be
+// `undefined` is itself a borrow, so a `match` cannot turn a borrowed value into an owned one.
+func TestNullableBorrowPattern(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want string
+	}{
+		"WholeValue": {
+			src:  "fn f(p: &{x: number} | undefined) { return match p { undefined => 1, q => q } }",
+			want: "fn <'a>(p: &'a {x: number} | undefined) -> 1 | &'a {x: number}",
+		},
+		"ClassPatterns": {
+			src: `class A { x: number }
+class B { y: string }
+fn f(p: &mut A | &mut B | undefined) { return match p { A {x} => x, B {y} => y, _ => 0 } }`,
+			want: "fn (p: &mut A | &mut B | undefined) -> number | string",
+		},
+		"UnionWithoutUndefined": {
+			src:  "fn f(p: &({x: number} | {y: number})) { return match p { q => q } }",
+			want: "fn <'a>(p: &'a ({x: number} | {y: number})) -> &'a ({x: number} | {y: number})",
+		},
+		"MutCatchAll": {
+			src:  "fn f(p: &mut {x: number} | null | undefined) { return match p { null => 1, q => q } }",
+			want: "fn <'a>(p: &'a mut {x: number} | null | undefined) -> 1 | &'a mut {x: number} | undefined",
+		},
+		// The `undefined` a catch-all may still bind stays outside the borrow.
+		"CatchAll": {
+			src:  "fn f(p: &{x: number} | null | undefined) { return match p { null => 1, q => q } }",
+			want: "fn <'a>(p: &'a {x: number} | null | undefined) -> 1 | &'a {x: number} | undefined",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			values, _, errs := inferSource(t, tc.src)
+			require.Empty(t, messagesWithSpan(t, errs))
+			require.Equal(t, tc.want, values["f"])
+		})
+	}
+}
+
+// TestArrayElementBorrowConflict asserts that a borrow of a value that may be absent, an array
+// element or an optional field, conflicts with a later use of its owner while the borrow is live.
+func TestArrayElementBorrowConflict(t *testing.T) {
+	const decls = `declare fn keep(p: &'static {x: number} | undefined) -> undefined
+fn id<'a>(p: &'a {x: number} | undefined) -> &'a {x: number} | undefined { return p }
+`
+	cases := map[string]struct {
+		src  string
+		want []string
+	}{
+		"KeptThroughACall": {
+			src: `fn f() {
+	val mut xs: Array<{x: number}> = [{x: 1}]
+	keep(id(&xs[0]))
+	if val q = &mut xs[0] { q.x = 5 }
+}`,
+			want: []string{"6:13-6:23: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+		},
+		// A borrow of an optional field is a union with `undefined` too.
+		"OptionalFieldThroughACall": {
+			src: `fn f() {
+	val mut o: {p?: {x: number}} = {p: {x: 1}}
+	keep(id(&o.p))
+	val mut moved = o
+}`,
+			want: []string{"6:18-6:19: cannot move 'o' while it is borrowed"},
+		},
+		"NotKept": {
+			src: `fn f() {
+	val mut xs: Array<{x: number}> = [{x: 1}]
+	id(&xs[0])
+	if val q = &mut xs[0] { q.x = 5 }
+}`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, decls+tc.src)
+			require.Equal(t, tc.want, messagesWithSpan(t, errs))
+		})
+	}
+}

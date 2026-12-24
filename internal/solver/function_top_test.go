@@ -111,7 +111,7 @@ func TestAnArrayOfFunction(t *testing.T) {
 	`)
 	require.Empty(t, errorMessagesOf(errs))
 	require.Equal(t, "Array<function>", values["fs"])
-	require.Equal(t, "function", values["first"])
+	require.Equal(t, "function | undefined", values["first"])
 }
 
 // Calling a `function` is rejected, since nothing is known about its parameters. A type
@@ -124,7 +124,7 @@ func TestCallingFunctionIsRejected(t *testing.T) {
 		"AnAlias":        "type F = function\ndeclare val f: F\nval r = f(1)",
 		"ABoundedParam":  "fn call<T: function>(f: T) { return f(1) }",
 		"ANullaryCall":   "declare val f: function\nval r = f()",
-		"AnArrayElement": "declare val fs: Array<function>\nval r = fs[0]()",
+		"AnArrayElement": "declare val fs: Array<function>\nval r = fs[0]?()",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {

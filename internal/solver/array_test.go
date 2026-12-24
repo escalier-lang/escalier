@@ -52,22 +52,22 @@ func TestArrayResolvesToTheIngestedClass(t *testing.T) {
 		{
 			// A numeric key reads the element. An array declares no position for the key to
 			// land on, so the element is the answer whatever the index is.
-			name: "NumericLiteralIndexYieldsTheElement",
+			name: "NumericLiteralIndexYieldsTheElementOrUndefined",
 			src: `
 				fn main() -> undefined {
 					val f = fn (xs: Array<number>) { return xs[0] }
 				}
 			`,
-			locals: map[string]string{"f": "fn (xs: Array<number>) -> number"},
+			locals: map[string]string{"f": "fn (xs: Array<number>) -> number | undefined"},
 		},
 		{
-			name: "NumberTypedIndexYieldsTheElement",
+			name: "NumberTypedIndexYieldsTheElementOrUndefined",
 			src: `
 				fn main() -> undefined {
 					val f = fn (xs: Array<string>, k: number) { return xs[k] }
 				}
 			`,
-			locals: map[string]string{"f": "fn (xs: Array<string>, k: number) -> string"},
+			locals: map[string]string{"f": "fn (xs: Array<string>, k: number) -> string | undefined"},
 		},
 		{
 			// Iteration binds the loop variable at the element type.

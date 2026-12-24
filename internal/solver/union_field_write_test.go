@@ -89,9 +89,9 @@ declare val ns: number | string
 			want: []string{"10:5-10:14: cannot assign \"b\" to 'u[\"kind\"]', since 'u' may hold an 'A', whose 'kind' is \"a\"; narrow 'u' with a `match` and write through the narrowed binding"},
 		},
 		{
-			name: "ArrayElement",
-			src:  `fn f(mut arr: Array<U>) { arr[0].kind = "b" }`,
-			want: []string{"8:27-8:38: cannot assign \"b\" to 'arr[0].kind', since 'arr[0]' may hold an 'A', whose 'kind' is \"a\"; narrow 'arr[0]' with a `match` and write through the narrowed binding"},
+			name: "TupleElement",
+			src:  `fn f(mut arr: [U]) { arr[0].kind = "b" }`,
+			want: []string{"8:22-8:33: cannot assign \"b\" to 'arr[0].kind', since 'arr[0]' may hold an 'A', whose 'kind' is \"a\"; narrow 'arr[0]' with a `match` and write through the narrowed binding"},
 		},
 		{
 			name: "WiderValueIntoSharedField",

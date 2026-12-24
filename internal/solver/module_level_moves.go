@@ -70,6 +70,7 @@ func (c *checker) rejectModuleLevelMutMove(scope *Scope, source ast.Expr) {
 		if _, isIdent := r.(*ast.IdentExpr); isIdent {
 			t = bindingType(b)
 		}
+		t, _ = c.stripUndefinedFromElementRead(r, t)
 		if !c.holdsConcreteOwned(t, set.NewSet[*soltype.TypeVarType]()) {
 			continue
 		}
@@ -325,6 +326,11 @@ func (c *checker) reportUnplacedModuleMove(source ast.Expr, holder eventHolder, 
 func (c *checker) reportOwnedModuleMove(table *ownershipEvents, b ValueBinding, node ast.Node, t soltype.Type, holder eventHolder) {
 	if node == nil || declaredAsClassOrEnum(b) || c.isClassValue(bindingType(b)) {
 		return
+	}
+	if e, isExpr := node.(ast.Expr); isExpr {
+		// The element is what moves, so an array read is decided without the `undefined` of an
+		// absent element.
+		t, _ = c.stripUndefinedFromElementRead(e, t)
 	}
 	if !c.holdsConcreteOwned(t, set.NewSet[*soltype.TypeVarType]()) {
 		return

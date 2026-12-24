@@ -444,6 +444,9 @@ type checker struct {
 	// instance, or alias reads through such a variable. declaredField reads the fields of
 	// the variable off the declared type.
 	declaredReadShapes map[*soltype.TypeVarType]soltype.Type
+	// absentReads holds each index read whose receiver may hold no element at the key, so the
+	// read may yield an `undefined` that no element holds.
+	absentReads set.Set[*ast.IndexExpr]
 	// readThroughLocals holds the inner variable of each read-through borrow a body-level
 	// `val` binds, as `q` binds one in `val q = p.x`. The binding generalizes, so each use of
 	// it instantiates a copy of the variable, and the freshener adds that copy to
