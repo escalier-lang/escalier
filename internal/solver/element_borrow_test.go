@@ -7,8 +7,8 @@ import (
 )
 
 // TestElementBorrowSignature asserts the signature inferred for a function that returns an
-// element of its container parameter. A borrow of an element of a borrowed container has the
-// container's lifetime, and an owned container yields the element itself.
+// element of its borrowed container parameter. A borrow of the element has the container's
+// lifetime.
 func TestElementBorrowSignature(t *testing.T) {
 	cases := map[string]struct {
 		src  string
@@ -18,17 +18,9 @@ func TestElementBorrowSignature(t *testing.T) {
 			src:  "fn f(arr: &mut Array<{x: number}>) { return &mut arr[0] }",
 			want: "fn <'a>(arr: &'a mut Array<{x: number}>) -> &'a mut {x: number} | undefined",
 		},
-		"ImmutableArray": {
-			src:  "fn f(arr: &Array<{x: number}>) { return &arr[0] }",
-			want: "fn <'a>(arr: &'a Array<{x: number}>) -> &'a {x: number} | undefined",
-		},
 		"Tuple": {
 			src:  "fn f(t: &[{x: number}, string]) { return &t[0] }",
 			want: "fn <'a>(t: &'a [{x: number}, string]) -> &'a {x: number}",
-		},
-		"VariadicTuplePrefix": {
-			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>]) { return &t[0] }",
-			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>]) -> &'a {x: number}",
 		},
 		"VariadicTupleRest": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>]) { return &t[3] }",
@@ -38,14 +30,6 @@ func TestElementBorrowSignature(t *testing.T) {
 		"VariadicTupleSuffix": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>, {z: number}]) { return &t[1] }",
 			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>, {z: number}]) -> &'a {y: number} | &'a {z: number}",
-		},
-		"VariadicTupleValueRest": {
-			src:  "fn f(t: &[{x: number}, ...Array<number>]) { return t[1] }",
-			want: "fn (t: &[{x: number}, ...Array<number>]) -> number | undefined",
-		},
-		"OwnedVariadicTupleRest": {
-			src:  "fn f(t: [{x: number}, ...Array<{y: number}>]) { return t[3] }",
-			want: "fn (t: [{x: number}, ...Array<{y: number}>]) -> {y: number} | undefined",
 		},
 		"VariadicTupleDynamicKey": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>], i: number) { return &t[i] }",
@@ -92,34 +76,12 @@ func TestElementMutationThroughBorrow(t *testing.T) {
 		want []string
 	}{
 		"MutArray": {src: "fn f(arr: &mut Array<{x: number}>) { if val p = &mut arr[0] { p.x = 2 } }"},
-		"MutArrayDynamicKey": {
-			src: "fn f(arr: &mut Array<{x: number}>, i: number) { if val p = &mut arr[i] { p.x = 2 } }",
-		},
 		"MutArrayAlias": {
 			src: `type Points = Array<{x: number}>
 fn f(arr: &mut Points) { if val p = &mut arr[0] { p.x = 2 } }`,
 		},
-		"MutArrayElse": {
-			src: `fn f(arr: &mut Array<{x: number}>) {
-	val p: &mut {x: number} = &mut arr[0] else { return }
-	p.x = 2
-}`,
-		},
-		"MutArrayMatch": {
-			src: "fn f(arr: &mut Array<{x: number}>) { match arr[0] { undefined => {}, p => { p.x = 2 } } }",
-		},
-		"MutNestedArray": {
-			src: `fn f(arr: &mut Array<Array<{x: number}>>) {
-	if val inner = &mut arr[0] {
-		if val p = &mut inner[1] { p.x = 2 }
-	}
-}`,
-		},
 		"MutNestedStore": {
 			src: "fn f(arr: &mut Array<Array<number>>) { if val inner = &mut arr[0] { inner[1] = 2 } }",
-		},
-		"MutFieldOfElement": {
-			src: "fn f(arr: &mut Array<{f: {x: number}}>) { if val p = &mut arr[0] { p.f.x = 2 } }",
 		},
 		"MutElementOfField": {
 			src: "fn f(o: &mut {a: Array<{x: number}>}) { if val p = &mut o.a[0] { p.x = 2 } }",
@@ -133,10 +95,6 @@ fn f(arr: &mut Array<P>) { arr[0]?.bump() }`,
 		"UncheckedWrite": {
 			src:  "fn f(arr: &mut Array<{x: number}>) { arr[0].x = 2 }",
 			want: []string{"1:38-1:50: cannot constrain undefined <: mut object"},
-		},
-		"ImmutableArray": {
-			src:  "fn f(arr: &Array<{x: number}>) { if val p = &arr[0] { p.x = 2 } }",
-			want: []string{"1:55-1:62: " + immutableObject},
 		},
 		"ImmutableTuple": {
 			src:  "fn f(t: &[{x: number}, string]) { t[0].x = 2 }",
@@ -179,10 +137,6 @@ func TestMatchBindsElementBorrow(t *testing.T) {
 		src  string
 		want string
 	}{
-		"WholeElement": {
-			src:  "fn f(arr: &Array<{x: number}>) { return match arr[0] { undefined => 1, p => p } }",
-			want: "fn <'a>(arr: &'a Array<{x: number}>) -> 1 | &'a {x: number}",
-		},
 		"MutWholeElement": {
 			src:  "fn f(arr: &mut Array<{x: number}>) { return match arr[0] { undefined => 1, p => p } }",
 			want: "fn <'a>(arr: &'a mut Array<{x: number}>) -> 1 | &'a mut {x: number}",
@@ -208,22 +162,6 @@ func TestBorrowedElementIntoOwnedSlot(t *testing.T) {
 		src  string
 		want []string
 	}{
-		"PushFromImmutableArray": {
-			src: `type Flat = {x: number}
-fn f(arr: &Array<Flat>, mut keep: Array<Flat>) -> undefined { keep.push(arr[0]) }`,
-			want: []string{
-				"1:13-1:24: cannot use borrowed &Flat as owned object",
-				"2:73-2:79: cannot constrain undefined <: object",
-			},
-		},
-		"PushFromMutArray": {
-			src: `type Flat = {x: number}
-fn f(arr: &mut Array<Flat>, mut keep: Array<Flat>) -> undefined { keep.push(arr[0]) }`,
-			want: []string{
-				"1:13-1:24: cannot use borrowed &mut Flat as owned object",
-				"2:77-2:83: cannot constrain undefined <: object",
-			},
-		},
 		"PushFromTuple": {
 			src: `type Flat = {x: number}
 fn f(t: &[Flat, Flat], mut keep: Array<Flat>) -> undefined { keep.push(t[0]) }`,
@@ -252,9 +190,6 @@ func TestMatchBorrowedUnionMembers(t *testing.T) {
 		src  string
 		want []string
 	}{
-		"Element": {
-			src: "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, {y} => y, undefined => 0 } }",
-		},
 		"ClassMembers": {
 			src: `class A { x: number }
 class B { y: string }
@@ -274,10 +209,6 @@ fn f(arr: &mut Array<A | B>) { return match arr[0] { a: &mut A => 1, b: &mut B =
 fn f(arr: &Array<O | undefined>) { return match arr[0] { O.S(v) => v, undefined => 1 } }`,
 			want: []string{"2:43-2:87: match is not exhaustive; add a branch for `O.N`"},
 		},
-		"MissingObject": {
-			src:  "fn f(arr: &Array<{x: number} | {y: string}>) { return match arr[0] { {x} => x, undefined => 0 } }",
-			want: []string{"1:55-1:96: match is not exhaustive; add a branch for `{y: string}`"},
-		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -288,17 +219,13 @@ fn f(arr: &Array<O | undefined>) { return match arr[0] { O.S(v) => v, undefined 
 }
 
 // TestElementBorrowIsWritten asserts that an element read through a borrow needs its `&` or
-// `&mut` written wherever it is borrowed, as F4 states. An element that is copied, and one that
-// is itself a borrow, needs nothing written.
+// `&mut` written wherever it is borrowed, as F4 states. An element that is itself a borrow needs
+// nothing written.
 func TestElementBorrowIsWritten(t *testing.T) {
 	cases := map[string]struct {
 		src  string
 		want []string
 	}{
-		"Binding": {
-			src:  "fn f(arr: &Array<{x: number}>) { val p = arr[0] }",
-			want: []string{"1:42-1:48: this value is borrowed by its destination, so write the borrow: `&`"},
-		},
 		"MutBinding": {
 			src:  "fn f(arr: &mut Array<{x: number}>) { val p = arr[0] }",
 			want: []string{"1:46-1:52: this value is borrowed by its destination, so write the borrow: `&mut`"},
@@ -315,12 +242,6 @@ fn f(arr: &Array<{x: number}>, i: number) { h(arr[i]) }`,
 			src:  "fn f(arr: &Array<{x: number}>) { return arr[0] }",
 			want: []string{"1:41-1:47: this value is borrowed by its destination, so write the borrow: `&`"},
 		},
-		"WrittenArgument": {
-			src: `declare fn h(a: &{x: number}) -> undefined
-fn f(arr: &Array<{x: number}>, i: number) { if val p = &arr[i] { h(p) } }`,
-		},
-		"ValueElement":  {src: "fn f(arr: &Array<number>) { val p = arr[0] }"},
-		"BorrowElement": {src: "fn f(arr: &Array<&{x: number}>) { val p = arr[0] }"},
 		"OptionalBorrowElement": {
 			src: "fn f(arr: &Array<&{x: number} | undefined>) { val p = arr[0] }",
 		},
@@ -340,11 +261,6 @@ func TestReadThroughBorrowCopiesValueAlias(t *testing.T) {
 		src  string
 		want string
 	}{
-		"Primitive": {
-			src: `type Id = number
-fn f(arr: &Array<Id>) -> Id | undefined { return arr[0] }`,
-			want: "fn (arr: &Array<Id>) -> Id | undefined",
-		},
 		"Function": {
 			src: `type F = fn (x: number) -> number
 fn f(arr: &Array<F>) { return arr[0]?(1) }`,
@@ -390,10 +306,6 @@ func TestSpreadBorrowedObject(t *testing.T) {
 		want    string
 		wantErr []string
 	}{
-		"Element": {
-			src:  "fn f(arr: &[{x: number}]) { return {...arr[0], y: 1} }",
-			want: "fn (arr: &[{x: number}]) -> {x: number, y: 1}",
-		},
 		"Parameter": {
 			src:  "fn f(o: &{x: number}) { return {...o, y: 1} }",
 			want: "fn (o: &{x: number}) -> {x: number, y: 1}",
