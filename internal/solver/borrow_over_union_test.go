@@ -227,6 +227,8 @@ type Q = {y: number}
 fn f<T: P | Q>(t: &T) -> &(P | Q) { return t }`,
 		},
 		{
+			// T may be narrower than the union, as `{x: 5}` is. Writing `x = 2` through the
+			// returned borrow would then store a value T does not allow. A `&` allows no write.
 			name: "MutBorrowOfBoundedTypeParameter",
 			src: `type P = {x: number}
 type Q = {y: number}
