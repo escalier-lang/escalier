@@ -37,7 +37,7 @@ func TestElementBorrowSignature(t *testing.T) {
 		// Position 1 always exists, and holds the suffix value when the middle is empty.
 		"VariadicTupleSuffix": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>, {z: number}]) { return &t[1] }",
-			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>, {z: number}]) -> &'a ({y: number} | {z: number})",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>, {z: number}]) -> &'a {y: number} | &'a {z: number}",
 		},
 		"VariadicTupleValueRest": {
 			src:  "fn f(t: &[{x: number}, ...Array<number>]) { return t[1] }",
@@ -49,7 +49,7 @@ func TestElementBorrowSignature(t *testing.T) {
 		},
 		"VariadicTupleDynamicKey": {
 			src:  "fn f(t: &[{x: number}, ...Array<{y: number}>], i: number) { return &t[i] }",
-			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>], i: number) -> &'a ({x: number} | {y: number}) | undefined",
+			want: "fn <'a>(t: &'a [{x: number}, ...Array<{y: number}>], i: number) -> &'a {x: number} | &'a {y: number} | undefined",
 		},
 		"IndexSignature": {
 			src:  "fn f(d: &mut {[k: string]?: {x: number}}, k: string) { return &mut d[k] }",
@@ -62,7 +62,7 @@ func TestElementBorrowSignature(t *testing.T) {
 		},
 		"UnionElement": {
 			src:  "fn f(arr: &mut Array<{x: number} | string>) { return &arr[0] }",
-			want: "fn <'a>(arr: &'a mut Array<{x: number} | string>) -> &'a ({x: number} | string) | undefined",
+			want: "fn <'a>(arr: &'a mut Array<{x: number} | string>) -> &'a {x: number} | string | undefined",
 		},
 		// The borrow lasts as long as the borrow of whichever array it came from.
 		"JoinedArrays": {
@@ -70,7 +70,7 @@ func TestElementBorrowSignature(t *testing.T) {
 				val r = if c { a } else { b }
 				return &mut r[0]
 			}`,
-			want: "fn <'a: 'c, 'b: 'c, 'c>(a: &'a mut Array<{x: number}>, b: &'b mut Array<{y: number}>, c: boolean) -> &'c mut ({x: number} | {y: number}) | undefined",
+			want: "fn <'a: 'c, 'b: 'c, 'c>(a: &'a mut Array<{x: number}>, b: &'b mut Array<{y: number}>, c: boolean) -> &'c mut {x: number} | &'c mut {y: number} | undefined",
 		},
 	}
 	for name, tc := range cases {

@@ -1870,52 +1870,15 @@ func (c *checker) inferBorrow(scope *Scope, lvl int, e *ast.BorrowExpr) soltype.
 		}
 	}
 	if !e.Mut {
-		sub, hadUndefined := c.borrowedElement(lvl, e.Arg, c.inferExpr(scope, lvl, e.Arg))
+		sub, hadUndefined := c.stripUndefinedFromElementRead(e.Arg, c.inferExpr(scope, lvl, e.Arg))
 		return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, false), hadUndefined)
 	}
 	// A `&mut` borrow mutates what it borrows, so an owned layer of a binding needs a `mut`
 	// binding, which ownedMutation checks. The borrow then lends exactly the operand's
 	// own shape, so nothing is left to constrain.
 	sub, place := c.inferPlace(scope, lvl, e.Arg)
-	sub, hadUndefined := c.borrowedElement(lvl, e.Arg, sub)
+	sub, hadUndefined := c.stripUndefinedFromElementRead(e.Arg, sub)
 	return c.orUndefined(e, c.wrapBorrow(e, lvl, sub, c.ownedMutation(e, sub, place)), hadUndefined)
-}
-
-// borrowedElement returns what `&arg` or `&mut arg` borrows when `arg` reads an element, where t
-// is the type of the read.
-//
-// A read that may find no element has its `undefined` removed, and hadUndefined is true. The
-// caller adds it back beside the borrow.
-//
-// A lent element typed as a union is returned as one borrow of the whole element. A read of
-// `arr[0]` off `arr: &'a Array<{x: number} | string>` yields `&'a {x: number} | string`, and
-// this returns `&'a ({x: number} | string)`. The borrow is `&mut` when every borrow in t is.
-//
-// Any other t is returned as it is.
-func (c *checker) borrowedElement(lvl int, arg ast.Expr, t soltype.Type) (elem soltype.Type, hadUndefined bool) {
-	index, isIndex := arg.(*ast.IndexExpr)
-	if !isIndex {
-		return t, false
-	}
-	read := c.elementReads[index]
-	t, hadUndefined = c.stripUndefinedFromElementRead(index, t)
-	u, isUnion := t.(*soltype.UnionType)
-	if !isUnion || !read.lent {
-		return t, hadUndefined
-	}
-	mut := true
-	var lts []soltype.Lifetime
-	for _, m := range u.Types {
-		if ref, isRef := m.(*soltype.RefType); isRef {
-			mut = mut && ref.Mut
-			lts = append(lts, ref.Lt)
-		}
-	}
-	inner, ok := peelBorrows(t).(soltype.RefInner)
-	if !ok {
-		return t, hadUndefined
-	}
-	return &soltype.RefType{Mut: mut, Lt: c.ctx.joinLifetimes(lvl, lts), Inner: inner}, hadUndefined
 }
 
 // stripUndefinedFromElementRead returns t, the type of the read e, without its `undefined` when
