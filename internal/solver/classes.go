@@ -2455,21 +2455,15 @@ func (c *checker) checkReceiverMut(blame ast.Node, name string, recv soltype.Typ
 // `val v = if k { a } else { b }` over two borrowed parameters holds both, since the branch
 // taken at run time may be either one.
 func heldBorrows(recv soltype.Type) []*soltype.RefType {
-	switch recv := recv.(type) {
-	case *soltype.RefType:
-		if recv.Lt != nil {
-			return []*soltype.RefType{recv}
-		}
-	case *soltype.TypeVarType:
-		var out []*soltype.RefType
-		for _, lb := range recv.LowerBounds {
-			if r, ok := lb.(*soltype.RefType); ok && r.Lt != nil {
-				out = append(out, r)
-			}
-		}
-		return out
+	v, isVar := recv.(*soltype.TypeVarType)
+	if !isVar {
+		return borrowMembers(recv)
 	}
-	return nil
+	var out []*soltype.RefType
+	for _, lb := range v.LowerBounds {
+		out = append(out, borrowMembers(lb)...)
+	}
+	return out
 }
 
 // lendsMut reports whether recv has mutable access to lend: a `&mut` borrow directly, or a
@@ -2487,6 +2481,12 @@ func lendsMut(recv soltype.Type) bool {
 	switch recv := recv.(type) {
 	case *soltype.RefType:
 		return recv.Mut
+	case *soltype.UnionType:
+		// A union of borrows lends mutable access when each borrow in it does. A member that is
+		// a value type, such as `string`, has nothing to lend.
+		return isBorrowUnion(recv) && !slices.ContainsFunc(borrowMembers(recv), func(r *soltype.RefType) bool {
+			return !r.Mut
+		})
 	case *soltype.TypeVarType:
 		sawBound := false
 		for _, lb := range recv.LowerBounds {
@@ -2496,8 +2496,7 @@ func lendsMut(recv soltype.Type) bool {
 				// withholds mutable access.
 				continue
 			}
-			r, ok := lb.(*soltype.RefType)
-			if !ok || !r.Mut {
+			if _, isVar := lb.(*soltype.TypeVarType); isVar || !lendsMut(lb) {
 				return false
 			}
 			sawBound = true

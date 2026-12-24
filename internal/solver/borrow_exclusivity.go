@@ -358,7 +358,7 @@ func (c *checker) missingBorrow(src ast.Expr, destT soltype.Type) (string, bool)
 		}
 		return borrowOperator(mut), true
 	}
-	if !isBorrow || !c.isSettledOwned(c.info.TypeOf(src)) {
+	if !isBorrow || !c.isSettledOwnedOrValue(c.info.TypeOf(src), set.NewSet[*soltype.TypeVarType]()) {
 		return "", false
 	}
 	return borrowOperator(mut), true
@@ -390,8 +390,8 @@ func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 	if !declared {
 		return false, false
 	}
-	_, recvMut, recvLt := soltype.UnwrapRef(recvT)
-	if recvLt == nil {
+	_, recvMut, recvLts := unwrapBorrows(recvT)
+	if len(recvLts) == 0 {
 		return false, false
 	}
 	fieldT := c.expandAliasChain(prop.Type)
@@ -400,7 +400,7 @@ func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 	}
 	// A borrowed receiver carries a lifetime, so fieldBorrow mints none and its level
 	// argument goes unread.
-	if _, isRead := c.fieldBorrow(fieldT, nil, recvMut, recvLt, 0); !isRead {
+	if _, isRead := c.fieldBorrow(fieldT, nil, recvMut, recvLts[0], 0); !isRead {
 		return false, false
 	}
 	// A field declared `mut` reads as `&mut` even through `&`. Writing `&mut r.f` needs a
@@ -444,8 +444,8 @@ func (c *checker) declaredRead(e ast.Expr) soltype.Type {
 		return nil
 	}
 	fieldT := c.expandAliasChain(prop.Type)
-	if _, recvMut, recvLt := soltype.UnwrapRef(recvT); recvLt != nil {
-		if borrow, ok := c.fieldBorrow(fieldT, nil, recvMut, recvLt, 0); ok {
+	if _, recvMut, recvLts := unwrapBorrows(recvT); len(recvLts) > 0 {
+		if borrow, ok := c.fieldBorrow(fieldT, nil, recvMut, recvLts[0], 0); ok {
 			return borrow
 		}
 	}
@@ -523,6 +523,38 @@ func (c *checker) isSettledOwned(t soltype.Type) bool {
 		})
 	}
 	return c.holdsConcreteOwned(t, set.NewSet[*soltype.TypeVarType]())
+}
+
+// isSettledOwnedOrValue reports whether isSettledOwned holds for t once the value types are
+// removed from a union, as it does for `{x: number} | string`. A union of value types alone has
+// nothing to own. A variable counts when one of its lower bounds does, as for isSettledOwned.
+// seen holds the variables on the current path.
+func (c *checker) isSettledOwnedOrValue(t soltype.Type, seen set.Set[*soltype.TypeVarType]) bool {
+	if v, isVar := t.(*soltype.TypeVarType); isVar {
+		if seen.Contains(v) {
+			return false
+		}
+		seen.Add(v)
+		defer seen.Remove(v)
+		return slices.ContainsFunc(v.LowerBounds, func(lb soltype.Type) bool {
+			return c.isSettledOwnedOrValue(lb, seen)
+		})
+	}
+	u, isUnion := c.expandAliasChain(t).(*soltype.UnionType)
+	if !isUnion {
+		return c.isSettledOwned(t)
+	}
+	owned := false
+	for _, member := range u.Types {
+		if c.holdsValueType(member) {
+			continue
+		}
+		if !c.isSettledOwnedOrValue(member, seen) {
+			return false
+		}
+		owned = true
+	}
+	return owned
 }
 
 // checkWrittenBorrow reports src when it fills a destination of type destT that borrows it
@@ -654,8 +686,8 @@ func (c *checker) checkLiteralElemBorrows(src ast.Expr, destT soltype.Type) bool
 		if destT == nil {
 			return c.checkLiteralElemBorrows(b.Arg, nil)
 		}
-		if ref, isRef := destT.(*soltype.RefType); isRef {
-			return c.checkLiteralElemBorrows(b.Arg, ref.Inner)
+		if len(borrowMembers(destT)) > 0 {
+			return c.checkLiteralElemBorrows(b.Arg, peelBorrows(destT))
 		}
 		return false
 	}

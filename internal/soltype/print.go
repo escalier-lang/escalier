@@ -134,6 +134,12 @@ func PrintQualified(t Type) string {
 	return (&namedPrinter{qualify: true, symbolIDs: true, sortMembers: true}).printType(t)
 }
 
+// PrintWithLifetimeIDs renders a type like PrintQualified but shows every lifetime variable by
+// its id, so `&'l1 A` and `&'l2 A` render distinctly where PrintQualified gives `&A` for both.
+func PrintWithLifetimeIDs(t Type) string {
+	return (&namedPrinter{qualify: true, symbolIDs: true, sortMembers: true, lifetimeIDs: true}).printType(t)
+}
+
 // printIdentity renders a type like Print but shows every unique symbol by its id, the
 // form Equal compares.
 func printIdentity(t Type) string {
@@ -932,6 +938,9 @@ type namedPrinter struct {
 	// an identity key has to give both one key. Plain Print leaves it false and shows the
 	// held order.
 	sortMembers bool
+	// lifetimeIDs renders a borrow's or a function's unnamed lifetime variable by its id
+	// rather than leaving it out.
+	lifetimeIDs bool
 	// maxDepth bounds how deep printType descends before it renders ElisionMark in place of a
 	// subtree. Zero, the value Print and PrintQualified leave, descends without limit. depth is
 	// the nesting of the node being rendered, counted from 0 at the root.
@@ -1052,6 +1061,9 @@ func (p *namedPrinter) borrowLifetimeName(lt Lifetime) string {
 			if name, ok := p.ltNames[lt]; ok {
 				return name
 			}
+		}
+		if p.lifetimeIDs {
+			return p.printLifetime(lt)
 		}
 		return ""
 	case *StaticLifetime:

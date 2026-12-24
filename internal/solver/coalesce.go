@@ -191,13 +191,13 @@ func (m *muBinders) ref(v *soltype.TypeVarType, pol soltype.Polarity) soltype.Ty
 
 // tie closes a knot over body, or returns body unchanged when no cycle named this binder. A body
 // that is nothing but the bare μ-variable pins no type at all, since `μX0.X0` has no unfolding that
-// mentions a type. It collapses to the polarity identity instead, the value an empty-bounds
-// position takes.
+// mentions a type. Nor does a borrow of the bare μ-variable, as `fn f(p) { m.id(&p) }` can infer
+// for p. Both collapse to the polarity identity instead, the value an empty-bounds position takes.
 func (b *muBinder) tie(pol soltype.Polarity, body soltype.Type) soltype.Type {
 	if b.v == nil {
 		return body
 	}
-	if body == soltype.Type(b.v) {
+	if soltype.CarrierOf(body) == soltype.Type(b.v) {
 		return emptyOf(pol)
 	}
 	return &soltype.RecursiveType{Binder: b.v, Body: body}

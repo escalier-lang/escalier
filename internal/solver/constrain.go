@@ -1158,10 +1158,11 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			return c.constrain(inner, super, seen, false)
 		}
 	}
-	// A value type copies into an immutable borrow of a variable the same way, since it has no
-	// storage for the borrow to share. `fn remember(value) { seen.set("last", value) }` takes
-	// `&'static T0`, and `remember("a")` checks `"a"` against `T0`.
-	if ref, ok := super.(*soltype.RefType); ok && ref.Lt != nil && !ref.Mut && c.copiesOutOfBorrow(sub) {
+	// A value type copies into a borrow of a variable the same way, since it has no storage for
+	// the borrow to share. `fn remember(value) { seen.set("last", value) }` takes
+	// `&'static T0`, and `remember("a")` checks `"a"` against `T0`. A `&mut T` takes the copy
+	// too, since a value type has nothing a write through the borrow could change.
+	if ref, ok := super.(*soltype.RefType); ok && ref.Lt != nil && c.copiesOutOfBorrow(sub) {
 		if inner, ok := ref.Inner.(*soltype.TypeVarType); ok {
 			return c.constrain(sub, inner, seen, false)
 		}
@@ -1335,6 +1336,10 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	// falls through to the var arms instead of decomposing, so the whole
 	// union/intersection is recorded as one bound.
 
+	if errs, handled := c.constrainDistributedBorrow(sub, super, seen, mutCtx); handled {
+		return errs
+	}
+
 	// (A | B) <: super ⟹ A <: super AND B <: super. When super is a TypeVar, fall through to
 	// the superVar arm so the whole union is recorded as one lower bound on the var.
 	if subU, ok := sub.(*soltype.UnionType); ok {
@@ -1428,12 +1433,28 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 					return c.constrain(sk.Upper, super, seen, mutCtx)
 				}
 			}
+			// An immutable borrow of a type parameter fits the union the same way, through a borrow
+			// of the parameter's bound. `&T <: &P | &Q` holds for `T: P | Q`. A `&mut T` does not,
+			// since a write through it could store a value T does not hold.
+			if ref, ok := sub.(*soltype.RefType); ok && !ref.Mut {
+				if bound, ok := c.borrowOfBound(ref); ok && !hasHardError(c.trialUnderProbeSeen(bound, super, seen.Clone())) {
+					return c.constrain(bound, super, seen, mutCtx)
+				}
+			}
+			// No member of a union of borrows admits a borrow of a variable that holds values of
+			// several members, but the borrow of the whole union may.
+			if ref, ok := sub.(*soltype.RefType); ok && ref.Lt != nil && isFreeVar(ref.Inner) {
+				if whole, ok := wholeBorrow(super); ok && !hasHardError(c.trialUnderProbeSeen(ref.Inner, whole.Inner, seen.Clone())) {
+					errs, _ := c.constrainVarToWholeBorrow(ref, super, seen, mutCtx)
+					return errs
+				}
+			}
 			// No candidate holds, the var members included, and the decomposition's own
 			// diagnostics are dropped for one that names the union the user wrote. Promote
 			// a BorrowEscapeError when sub's peeled inner still satisfies the union; else
 			// emit the generic error.
 			if ref, ok := sub.(*soltype.RefType); ok && ref.Lt != nil {
-				if !hasHardError(c.trialUnderProbe(ref.Inner, super)) {
+				if !hasHardError(c.trialUnderProbeSeen(ref.Inner, super, seen.Clone())) {
 					return []SolverError{&BorrowEscapeError{Sub: ref, Super: super}}
 				}
 			}
@@ -2401,6 +2422,161 @@ func (c *Context) copiesOutOfBorrowAt(t soltype.Type, depth int) bool {
 		return ok && c.copiesOutOfBorrowAt(bound, depth+1)
 	}
 	return isValueType(t)
+}
+
+// constrainDistributedBorrow checks `sub <: super` when one side is a borrow of a union that is
+// distributed over its members and the other is a borrow whose pointee is a name for a type or a
+// variable. handled is false for any other pair. It covers two cases:
+//
+//   - A variable pointee is related to the whole union at once. `&mut v` is invariant in v, so
+//     checking `&mut A | &mut B` against it member by member would ask v to equal both. The
+//     union side is read as `&mut (A | B)` instead.
+//   - An alias pointee that names a union is distributed, so with `type U = A | string` the
+//     borrow `&U` is checked as `&A | string`. An alias of a value type is checked as that type,
+//     so `&N` with `type N = number` is checked as `number`. Two alias pointees are left to the
+//     ordinary borrow rule, which closes a recursive pair by name.
+func (c *Context) constrainDistributedBorrow(sub, super soltype.Type, seen *seenPairs, mutCtx bool) (errs []SolverError, handled bool) {
+	subRef, subIsRef := sub.(*soltype.RefType)
+	superRef, superIsRef := super.(*soltype.RefType)
+	if subIsRef && subRef.Lt != nil && isFreeVar(subRef.Inner) {
+		// A variable that holds a value may fit one member, as `&mut {x: number} | undefined`
+		// takes a `&mut v` with v `{x: number}`. The union-super rule tries that first. So it does
+		// when a `&mut v` has one borrow it can be, since v would otherwise equal a type that
+		// includes the value types beside it.
+		v := subRef.Inner.(*soltype.TypeVarType)
+		oneChoice := subRef.Mut && len(borrowMembers(super)) == 1
+		if len(v.LowerBounds) == 0 && !oneChoice {
+			return c.constrainVarToWholeBorrow(subRef, super, seen, mutCtx)
+		}
+	}
+	if superIsRef && superRef.Lt != nil && isFreeVar(superRef.Inner) {
+		if whole, ok := wholeBorrow(sub); ok {
+			for _, member := range borrowMembers(sub) {
+				c.constrainLt(member.Lt, superRef.Lt)
+			}
+			return c.constrain(&soltype.RefType{Mut: whole.Mut, Lt: superRef.Lt, Inner: whole.Inner}, super, seen, mutCtx), true
+		}
+	}
+
+	if subIsRef && superIsRef && !subRef.Mut && superRef.Mut {
+		// The ordinary borrow rule rejects the pair for its mutability and names both borrows
+		// as written.
+		return nil, false
+	}
+	if subIsRef && !(superIsRef && isNamedOrVar(superRef.Inner)) {
+		if distributed, ok := c.distributeNamedUnion(subRef); ok {
+			return c.constrainNamedUnion(sub, super, distributed, super, seen, mutCtx)
+		}
+	}
+	if superIsRef && superRef.Lt != nil && !(subIsRef && isNamedOrVar(subRef.Inner)) {
+		if distributed, ok := c.distributeNamedUnion(superRef); ok {
+			return c.constrainNamedUnion(sub, super, sub, distributed, seen, mutCtx)
+		}
+	}
+	return nil, false
+}
+
+// constrainVarToWholeBorrow checks `sub <: super` for sub a borrow of a variable, reading super as
+// the one borrow of a union it is the distributed form of. handled is false when super is no
+// such form.
+func (c *Context) constrainVarToWholeBorrow(sub *soltype.RefType, super soltype.Type, seen *seenPairs, mutCtx bool) (errs []SolverError, handled bool) {
+	whole, ok := wholeBorrow(super)
+	if !ok {
+		return nil, false
+	}
+	for _, member := range borrowMembers(super) {
+		c.constrainLt(sub.Lt, member.Lt)
+	}
+	return c.constrain(sub, &soltype.RefType{Mut: whole.Mut, Lt: sub.Lt, Inner: whole.Inner}, seen, mutCtx), true
+}
+
+// constrainNamedUnion checks `distSub <: distSuper`, the pair `sub <: super` becomes once a
+// borrow of a named union is distributed. The step counts against the unwrap budget, and a pair
+// that exhausts it reports ExpansionLimitError on sub and super. handled is always true.
+func (c *Context) constrainNamedUnion(sub, super, distSub, distSuper soltype.Type, seen *seenPairs, mutCtx bool) (errs []SolverError, handled bool) {
+	// The union rules below rebuild the types they decompose, so a recursive pair such as
+	// `&M <: &K | string` comes back round as new nodes. The seen-set keys on node identity, so
+	// the check runs on one shared node for each side, which closes the cycle.
+	sharedSub, sharedSuper := c.internBorrow(sub), c.internBorrow(super)
+	if sharedSub != sub || sharedSuper != super {
+		return c.constrain(sharedSub, sharedSuper, seen, mutCtx), true
+	}
+	if c.unwrapDepth >= maxUnwrapDepth {
+		return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}, true
+	}
+	return c.constrainUnwrapped(distSub, distSuper, seen, mutCtx), true
+}
+
+// distributeNamedUnion returns ref distributed over the union its pointee names, or the value
+// type its pointee names. ok is false when the pointee is not an alias or a μ-knot that stands
+// for one of them.
+func (c *Context) distributeNamedUnion(ref *soltype.RefType) (soltype.Type, bool) {
+	switch ref.Inner.(type) {
+	case *soltype.AliasType, *soltype.RecursiveType:
+	default:
+		return nil, false
+	}
+	switch named := c.peelTransparent(ref.Inner).(type) {
+	case *soltype.UnionType:
+		return soltype.DistributeRef(&soltype.RefType{Mut: ref.Mut, Lt: ref.Lt, Inner: named}), true
+	default:
+		return named, c.copiesOutOfBorrow(named)
+	}
+}
+
+// borrowOfBound returns ref with the type parameter it borrows replaced by that parameter's
+// declared upper bound. ok is false when ref borrows anything else, and when the parameter has
+// no bound a borrow can point at.
+func (c *Context) borrowOfBound(ref *soltype.RefType) (soltype.Type, bool) {
+	inner := soltype.Type(ref.Inner)
+	if v, isVar := inner.(*soltype.TypeVarType); isVar && v.Rigid != nil {
+		inner = c.rigidSkolem(v)
+	}
+	sk, isSkolem := inner.(*soltype.SkolemType)
+	if !isSkolem || sk.Upper == nil {
+		return nil, false
+	}
+	upper, borrowable := c.peelTransparent(sk.Upper).(soltype.RefInner)
+	if !borrowable {
+		return nil, false
+	}
+	return soltype.DistributeRef(&soltype.RefType{Mut: ref.Mut, Lt: ref.Lt, Inner: upper}), true
+}
+
+// isNamedOrVar reports whether t is an alias, a μ-knot, or a variable.
+func isNamedOrVar(t soltype.Type) bool {
+	switch t.(type) {
+	case *soltype.AliasType, *soltype.RecursiveType, *soltype.TypeVarType:
+		return true
+	}
+	return false
+}
+
+// isFreeVar reports whether t is an inference variable that is not a rigid type parameter.
+func isFreeVar(t soltype.Type) bool {
+	v, ok := t.(*soltype.TypeVarType)
+	return ok && v.Rigid == nil
+}
+
+// wholeBorrow returns the one borrow of a union that t is the distributed form of, so
+// `&mut A | &mut B | string` returns `&mut (A | B | string)` at the first member's lifetime. ok
+// is false unless t is a union of borrows at one mutability, whose other members are value
+// types and whose pointees hold no bare variable.
+func wholeBorrow(t soltype.Type) (whole *soltype.RefType, ok bool) {
+	if !isBorrowUnion(t) {
+		return nil, false
+	}
+	borrows := borrowMembers(t)
+	for _, ref := range borrows {
+		if _, isVar := ref.Inner.(*soltype.TypeVarType); isVar || ref.Mut != borrows[0].Mut {
+			return nil, false
+		}
+	}
+	inner, isInner := peelBorrows(t).(soltype.RefInner)
+	if !isInner {
+		return nil, false
+	}
+	return &soltype.RefType{Mut: borrows[0].Mut, Lt: borrows[0].Lt, Inner: inner}, true
 }
 
 // constrainRigidParamIntoVar checks `v <: superVar` for a rigid type parameter v and a

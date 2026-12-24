@@ -108,7 +108,7 @@ func TestInferOptionalChain(t *testing.T) {
 		{
 			name: "MemberOffABorrowOfANullableUnion",
 			src:  "fn read(p: &({b: number} | undefined)) -> number | undefined { return p?.b }\nval x = read",
-			want: "fn (p: &({b: number} | undefined)) -> number | undefined",
+			want: "fn (p: &{b: number} | undefined) -> number | undefined",
 		},
 		{
 			name: "MemberOffAnOptionalParam",
