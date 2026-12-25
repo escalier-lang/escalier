@@ -107,9 +107,86 @@ func TestAConstructorAndACallSignatureAreSeparateMembers(t *testing.T) {
 			val r = take(c)
 		`)
 		require.Equal(t,
-			[]string{"cannot constrain object <: object"},
+			[]string{"object declares a construct signature, not a call signature"},
 			errorMessagesOf(errs))
 	})
+}
+
+// An object rejected against an object target over one member reports that member. The message
+// says the member is missing, or names the kind the source declares in its place.
+func TestAnObjectMismatchNamesTheMember(t *testing.T) {
+	tests := map[string]struct {
+		source, target string
+		want           []string
+	}{
+		"NoCallSignature": {
+			source: "{}",
+			target: "{ (n: number) -> string }",
+			want:   []string{"6:18-6:19: object is missing a call signature"},
+		},
+		"NoConstructSignature": {
+			source: "{}",
+			target: "{ new (n: number) -> string }",
+			want:   []string{"6:18-6:19: object is missing a construct signature"},
+		},
+		"ACallSignatureForAConstructSignature": {
+			source: "{ (n: number) -> string }",
+			target: "{ new (n: number) -> string }",
+			want:   []string{"6:18-6:19: object declares a call signature, not a construct signature"},
+		},
+		// The target accepts the constructor, so the message does not name it as the problem.
+		"OneOfTwoRequiredSignatures": {
+			source: "{ new (n: number) -> string }",
+			target: "{ (n: number) -> string, new (n: number) -> string }",
+			want:   []string{"6:18-6:19: object is missing a call signature"},
+		},
+		"APropertyForAMethod": {
+			source: "{ m: fn () -> number }",
+			target: "{ m(&self) -> number, ... }",
+			want:   []string{"6:18-6:19: object declares member `m` as a property, not a method"},
+		},
+		"APropertyForAGetter": {
+			source: "{ x: number }",
+			target: "{ get x(&self) -> number, ... }",
+			want:   []string{"6:18-6:19: object declares member `x` as a property, not a getter"},
+		},
+		"AGetterForAMethod": {
+			source: "{ get x(&self) -> number }",
+			target: "{ x(&self) -> number }",
+			want:   []string{"6:18-6:19: object declares member `x` as a getter, not a method"},
+		},
+		"APropertyForASetter": {
+			source: "{ x: number }",
+			target: "{ set x(&mut self, v: number), ... }",
+			want:   []string{"6:18-6:19: object declares member `x` as a property, not a setter"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, `
+				type Source = `+tt.source+`
+				type Target = `+tt.target+`
+				declare fn take(t: Target) -> number
+				declare val s: Source
+				val r = take(s)
+			`)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// A thrown object that does not fill the declared `throws` type reports the undeclared raise,
+// not the member that differs.
+func TestARaisedSignatureMismatchReportsTheRaise(t *testing.T) {
+	_, _, errs := inferSource(t, `
+		type Call = { (n: number) -> string }
+		type Ctor = { new (n: number) -> string }
+		declare fn g() -> number throws Ctor
+		fn f() -> number throws Call { return g() }
+	`)
+	require.Equal(t,
+		[]string{"calling `g` can throw `Ctor`, which `f`'s `throws Call` does not admit"},
+		errorMessagesOf(errs))
 }
 
 // An overloaded call signature resolves an arm at the call site, and it decides the call even
