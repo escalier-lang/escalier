@@ -3274,6 +3274,7 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
 		}
 	}
+	// TODO(#864): let a property fill a method, getter, or setter requirement its type meets.
 	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
 }
 
