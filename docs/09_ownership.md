@@ -382,6 +382,8 @@ elided `&` does:
 - In a module-level binding's annotation, a class field, an interface, or a type
   alias, the lifetime is `'static`, and the slot holds only functions that borrow
   nothing. A field or an element type inside one of those is `'static` too.
+  A closure rejected by an interface or a type alias is reported against the
+  declaration that leaves the lifetime out.
 - In an annotation inside a body, the lifetime is fresh, as an elided `&` is.
 
 ```esc

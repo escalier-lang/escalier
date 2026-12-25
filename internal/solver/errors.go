@@ -2751,15 +2751,43 @@ func (e *FuncKeptForStaticError) Message() string {
 		return fmt.Sprintf("%s %s, but %s has the type of a closure that borrows nothing; annotate %s with a function type to let it hold one that borrows",
 			source, holds, keeper, target)
 	}
-	if e.borrowed == "" {
-		return fmt.Sprintf("%s may hold borrows that do not live for 'static, but %s keeps it for 'static; pass a function that borrows nothing",
-			source, keeper)
+	holds := "may hold borrows that do not live for 'static"
+	if e.borrowed != "" {
+		holds = fmt.Sprintf("borrows `%s`", e.borrowed)
 	}
+	reason := keeper + " keeps it for 'static"
 	fix := "pass a function that borrows nothing"
-	if e.local {
+	if e.local && e.borrowed != "" {
 		fix += fmt.Sprintf(", or declare `%s` at module level", e.borrowed)
 	}
-	return fmt.Sprintf("%s borrows `%s`, but %s keeps it for 'static; %s", source, e.borrowed, keeper, fix)
+	if in := e.Super.ElidedIn; in != nil {
+		reason = elidedLifetimeReason(in)
+		fix += elidedLifetimeFix(in)
+	}
+	return fmt.Sprintf("%s %s, but %s; %s", source, holds, reason, fix)
+}
+
+// elidedLifetimeReason returns the clause saying that the function type or method `in` describes
+// is 'static because it is written with no lifetime.
+func elidedLifetimeReason(in *soltype.ElidedLifetime) string {
+	what := fmt.Sprintf("a function type in `%s`", in.Decl)
+	if in.Method != "" {
+		what = fmt.Sprintf("method `%s` of `%s`", in.Method, in.Decl)
+	}
+	return what + " has no lifetime, which means 'static there"
+}
+
+// elidedLifetimeFix returns the clause that suggests a lifetime parameter for the type alias
+// `in` names. It is "" for an interface, which cannot declare one.
+func elidedLifetimeFix(in *soltype.ElidedLifetime) string {
+	switch {
+	case !in.Alias:
+		return ""
+	case in.Method != "":
+		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `type %s<'a> = {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
+	default:
+		return fmt.Sprintf(", or give `%s` a lifetime parameter `'a` and write `'a fn (…) -> …`", in.Decl)
+	}
 }
 
 // LifetimeBinderNotSatisfiedError fires when a value is checked against a signature that

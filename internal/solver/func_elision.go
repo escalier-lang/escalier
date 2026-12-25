@@ -40,6 +40,27 @@ func (c *checker) elidedFuncLifetime(lvl int) soltype.Lifetime {
 	return nil
 }
 
+// enterElisionDecl makes the declaration called name the one elidedIn returns, and returns a
+// function that restores the one in force before the call. alias reports whether it is a type
+// alias rather than an interface.
+func (c *checker) enterElisionDecl(name string, alias bool) (restore func()) {
+	saved := c.elisionDecl
+	c.elisionDecl = &soltype.ElidedLifetime{Decl: name, Alias: alias}
+	return func() { c.elisionDecl = saved }
+}
+
+// elidedIn returns the ElidedIn of a function type whose lifetime is lt. It is nil when lt is
+// written or fresh, and nil outside an interface or a type alias. method is the name of the
+// method the function type declares, or "" for a `fn` type.
+func (c *checker) elidedIn(lt soltype.Lifetime, method string) *soltype.ElidedLifetime {
+	if lt != nil || c.elisionDecl == nil {
+		return nil
+	}
+	in := *c.elisionDecl
+	in.Method = method
+	return &in
+}
+
 // returnElision returns the elision of a signature's return type. inputMark is the lifetime
 // counter before the signature's receiver and parameters resolved, and lifetimeParams is the
 // signature's `<'a>` list. The return type takes elideFresh when the signature has an input
