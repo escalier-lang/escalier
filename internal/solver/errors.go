@@ -78,6 +78,13 @@ type CannotConstrainError struct {
 	// place, and wantMember is nil when no single member decided the mismatch.
 	wantMember, gotMember soltype.ObjTypeElem
 
+	// unionMismatch says why an object Sub fits no member of a union Super, and Message
+	// renders it in place of the operands. isObjectUnion reports that the operands are such a
+	// pair, and Message then renders the two structurally when unionMismatch is nil.
+	// stampBlame assigns both.
+	unionMismatch *unionMismatch
+	isObjectUnion bool
+
 	// commitUnion and commitVar breadcrumb a failure back to a union-super trial that pinned a
 	// var. After `"hi" <: (T | number)` commits T, a later use of T as number fails here while
 	// propagating T's lower bound. The var arm sets these so Message names the union choice,
@@ -662,7 +669,26 @@ func (*ClassDoesNotImplementInterfaceError) isSolverError() {}
 // --- Per-operand blame (§3.5): each constraint kind follows its operands through
 // Prov on demand, falling back to its own site (where it keeps one) ---
 
-func (e *CannotConstrainError) Span() ast.Span      { return spanOf(e.prov, e.Sub, e.site) }
+func (e *CannotConstrainError) Span() ast.Span {
+	span := spanOf(e.prov, e.Sub, e.site)
+	if e.unionMismatch == nil {
+		return span
+	}
+	// A union mismatch names one property of the object, so the property's value is blamed
+	// when it has a node inside the site.
+	inner := ast.Span{}
+	if len(e.unionMismatch.causes) == 0 {
+		if e.unionMismatch.got != nil {
+			inner = spanOf(e.prov, e.unionMismatch.got, e.site)
+		}
+	} else if cause, ok := e.unionMismatch.causes[0].(*CannotConstrainError); ok && len(e.unionMismatch.causes) == 1 {
+		inner = cause.Span()
+	}
+	if inner != (ast.Span{}) && span.ContainsSpan(inner) {
+		return inner
+	}
+	return span
+}
 func (e *CannotConstrainError) Related() []ast.Span { return relatedOf(e.prov, e.Super) }
 
 func (e *FuncArityMismatchError) Span() ast.Span {
@@ -3498,9 +3524,17 @@ func (e *AsyncThrowsClauseError) Message() string {
 }
 
 func (e *CannotConstrainError) Message() string {
+	sub, super := shownOr(e.shownSub, e.Sub), shownOr(e.shownSuper, e.Super)
 	msg, ok := describeMemberMismatch(e.wantMember, e.gotMember)
-	if !ok {
-		msg = fmt.Sprintf("cannot constrain %s <: %s", describe(shownOr(e.shownSub, e.Sub)), describe(shownOr(e.shownSuper, e.Super)))
+	switch {
+	case ok:
+	case e.unionMismatch != nil:
+		msg = e.unionMismatch.message()
+	case e.isObjectUnion:
+		msg = fmt.Sprintf("cannot constrain %s <: %s",
+			soltype.PrintElided(sub, describeMaxDepth), soltype.PrintElided(super, describeMaxDepth))
+	default:
+		msg = fmt.Sprintf("cannot constrain %s <: %s", describe(sub), describe(super))
 	}
 	if e.commitUnion != nil {
 		// An earlier value committed the e.commitVar branch of e.commitUnion, pinning that
