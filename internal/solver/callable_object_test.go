@@ -141,13 +141,11 @@ func TestAnObjectMismatchNamesTheMember(t *testing.T) {
 			want:   []string{"6:18-6:19: object is missing a call signature"},
 		},
 
-
 		"AGetterForAMethod": {
 			source: "{ get x(&self) -> number }",
 			target: "{ x(&self) -> number }",
 			want:   []string{"6:18-6:19: object declares member `x` as a getter, not a method"},
 		},
-
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

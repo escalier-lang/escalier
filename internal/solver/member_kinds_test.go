@@ -99,6 +99,15 @@ func TestAPropertyFillsAMemberOfAnotherKind(t *testing.T) {
 			`,
 			want: []string{"object has extra property: x"},
 		},
+		// The index signature covers the keys the target does not declare, so `m` and `x` are
+		// checked against their own members alone.
+		"ATargetWithAnIndexSignature": {
+			src: `
+				declare val s: {m: fn () -> number, x: number, a: string}
+				declare fn take(t: {m(&self) -> number, get x(&self) -> number, [K]?: string for K in string}) -> number
+				val r = take(s)
+			`,
+		},
 		// A method's type has no lifetime to say how long the closure's borrow lives.
 		"AClosureThatHoldsABorrow": {
 			src:  "fn f(p: &{x: number}) -> {m(&self) -> number} { return {m: fn () { return p.x }} }",

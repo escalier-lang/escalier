@@ -1971,8 +1971,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				for _, subElem := range sub.Elems {
 					// A class value carries an unnamed ConstructorElem and may carry static
 					// method, getter, and setter members. None is a named property, so none
-					// counts as an extra property against an exact target. Unifying properties
-					// with methods and accessors here is escalier-lang/escalier#864.
+					// counts as an extra property against an exact target.
 					subProp, ok := subElem.(*soltype.PropertyElem)
 					if !ok {
 						continue
@@ -3188,8 +3187,8 @@ func memberReadContribution(obj *soltype.ObjectType, name string) (read soltype.
 // every key the sub carries must hold the signature's type, covariantly. Two kinds of key are left
 // to something else and skipped here:
 //
-//   - a key the super also declares as a property, which the depth loop has already checked against
-//     that declaration;
+//   - a key the super also declares as a named member, which the depth loop has already checked
+//     against that declaration;
 //   - a key outside this signature's key set, which a sibling signature over another key set covers.
 //
 // Inside a `mut` wrapper the keys are invariant and a readonly source cannot fill them. A method,
@@ -3201,7 +3200,7 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 	for _, subElem := range sub.Elems {
 		switch subElem := subElem.(type) {
 		case *soltype.PropertyElem:
-			if _, declared := sup.Prop(subElem.Name); declared {
+			if _, declared := sup.Member(subElem.Name); declared {
 				continue
 			}
 			if !c.condExtends(c.memberKeyType(subElem.Name), superIdx.Keys, seen) {
