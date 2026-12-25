@@ -151,7 +151,7 @@ fn f(p: &mut A | &mut B | undefined) { return match p { A {x} => x, B {y} => y, 
 		},
 		"UnionWithoutUndefined": {
 			src:  "fn f(p: &({x: number} | {y: number})) { return match p { q => q } }",
-			want: "fn <'a>(p: &'a ({x: number} | {y: number})) -> &'a ({x: number} | {y: number})",
+			want: "fn <'a>(p: &'a {x: number} | &'a {y: number}) -> &'a {x: number} | &'a {y: number}",
 		},
 		"MutCatchAll": {
 			src:  "fn f(p: &mut {x: number} | null | undefined) { return match p { null => 1, q => q } }",

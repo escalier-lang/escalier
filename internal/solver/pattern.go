@@ -169,10 +169,10 @@ func (c *checker) scrutineeBinding(lvl int, scrutinee soltype.Type) (soltype.Typ
 // peelBorrowUnion peels a union of borrows into the union of the members' carriers, plus the
 // mode a leaf of that union binds through. So `&'a {x: number} | &'b {y: string}` peels to
 // `{x: number} | {y: string}`, and a leaf projects out of an owned member while the borrow
-// rides the mode. The union may also hold `null` and `undefined`, which the result keeps.
+// rides the mode. The union may also hold value types such as `undefined` and `string`, which
+// the result keeps.
 //
-// `ok` is false for every other type, including a union holding any other non-borrow member and
-// an INEXACT union whose unlisted tail may be owned.
+// `ok` is false for every other type, including a union with an owned member.
 //
 // The mode is mutable only when every member is, since a leaf reached through an immutable
 // member cannot be written. Its lifetime is the members' join.
@@ -181,27 +181,16 @@ func (c *checker) scrutineeBinding(lvl int, scrutinee soltype.Type) (soltype.Typ
 // scrutinee, before any branch's tag test drops members from it, so a branch of
 // `&mut {x: …} | &{y: …}` testing for `x` binds immutable leaves and rejects a legal write.
 func (c *checker) peelBorrowUnion(lvl int, t soltype.Type) (soltype.Type, bindMode, bool) {
-	u, isUnion := t.(*soltype.UnionType)
-	if !isUnion {
+	if !isBorrowUnion(t) {
 		return nil, bindMode{}, false
 	}
-	present, nullish := splitNullish(u)
-	inners, lts, allMut, ok := soltype.UnwrapRefs(present)
-	if !ok {
-		return nil, bindMode{}, false
-	}
+	// peelBorrows flattens a pointee that is itself a union into the result. Narrowing reads only
+	// a union's top-level members, so a nested one would hide its own.
+	peeled, allMut, lts := unwrapBorrows(t)
 	borrow := bmImm
 	if allMut {
 		borrow = bmMut
 	}
-	// The peel goes through the lattice's one union constructor, so a member that is itself
-	// a union is flattened into the result. Building the node by hand would nest it, and
-	// narrowing reads only a union's top-level members, so `&({a} | {b}) | &{c}` would
-	// destructure as though `{a}` and `{b}` were not there.
-	//
-	// No Context, so subsumption does not run. It trials one member against another under a
-	// probe and drops the subtype, which would change the member set narrowing reads.
-	peeled := newUnion(nil, append(inners, nullish...))
 	return peeled, bindMode{borrow: borrow, lt: c.ctx.joinLifetimes(lvl, lts)}, true
 }
 

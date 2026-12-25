@@ -1107,7 +1107,7 @@ func TestInferStructuralPatternOverClassInstance(t *testing.T) {
 				{r, g, b} => r + g + b,
 				{kind} => kind,
 			} }`,
-			want: "fn (o: &(Color | Event)) -> number | string",
+			want: "fn (o: &Color | &Event) -> number | string",
 		},
 		{
 			name: "a nominal arm and a structural arm cover a union of classes",
@@ -1115,7 +1115,7 @@ func TestInferStructuralPatternOverClassInstance(t *testing.T) {
 				Color {r, g, b} => r + g + b,
 				{kind} => kind,
 			} }`,
-			want: "fn (o: &(Color | Event)) -> number | string",
+			want: "fn (o: &Color | &Event) -> number | string",
 		},
 		{
 			name: "a structural arm leaves the classes without its keys uncovered",

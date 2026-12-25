@@ -432,7 +432,10 @@ func (v *boundLifetimeCollector) EnterType(t soltype.Type, pol soltype.Polarity)
 //     the binding `r` in `val r = make(&b); return r` is one.
 //   - A borrow at a position ann writes as a `&mut` is kept, since an owned value does not
 //     check against a `&mut` annotation.
-//   - A borrow that is a member of a union return is kept.
+//   - A union of borrows at one lifetime and value types is a borrow of a union-typed place, so
+//     it is owned as the union of its referents and the value types. `return &p` with
+//     `p: {x: number} | string` is one.
+//   - A borrow that is a member of any other union return is kept.
 func (c *checker) frameOwnedReturn(t, ann soltype.Type) (soltype.Type, bool) {
 	if v, ok := t.(*soltype.TypeVarType); ok {
 		if annotatesMutBorrow(ann) {
@@ -513,6 +516,19 @@ func (c *checker) frameOwnedReturn(t, ann soltype.Type) (soltype.Type, bool) {
 	), true
 }
 
+// borrowOfUnionPlace returns the one borrow t distributes when t is a union of value types and
+// of borrows at one lifetime and one mutability, as `&p` of `p: A | string` types. ok is false
+// for any other type.
+func borrowOfUnionPlace(t soltype.Type) (whole *soltype.RefType, ok bool) {
+	borrows := borrowMembers(t)
+	for _, ref := range borrows {
+		if ref.Lt != borrows[0].Lt {
+			return nil, false
+		}
+	}
+	return wholeBorrow(t)
+}
+
 // returnedBorrow is one borrow in a returned value. The borrows of the value are listed in the
 // order rewriteBorrows visits them, and those in `ref`'s referent are the ones from `ref`'s
 // own index up to `end`.
@@ -521,8 +537,11 @@ type returnedBorrow struct {
 	end int
 }
 
-// annotatesMutBorrow reports whether the annotation ann is a `&mut`.
+// annotatesMutBorrow reports whether the annotation ann is a `&mut`, or a `&mut` of a union.
 func annotatesMutBorrow(ann soltype.Type) bool {
+	if whole, ok := borrowOfUnionPlace(ann); ok {
+		return whole.Mut
+	}
 	r, ok := ann.(*soltype.RefType)
 	return ok && r.Mut && r.Lt != nil
 }
@@ -532,6 +551,10 @@ func annotatesMutBorrow(ann soltype.Type) bool {
 // name, and the elements of tuples matched by index, and stops where the two differ in shape.
 func keepMutAnnotated(t, ann soltype.Type, kept set.Set[*soltype.RefType]) {
 	switch t := t.(type) {
+	case *soltype.UnionType:
+		if _, ok := borrowOfUnionPlace(t); ok && annotatesMutBorrow(ann) {
+			kept.Add(borrowMembers(t)[0])
+		}
 	case *soltype.RefType:
 		a, ok := ann.(*soltype.RefType)
 		if !ok {
@@ -669,10 +692,12 @@ func (c *checker) borrowedPlaces(lt soltype.Lifetime) []movePlace {
 
 // rewriteBorrows returns t with each borrow `strip` accepts replaced by its referent. It
 // visits every borrow in t in one fixed order, the referent of each borrow included, and calls
-// `strip` once on each, so two walks of one type see the same sequence. It calls `leave` once
+// `strip` once on each, so two walks of one type see the same sequence. A union that
+// borrowOfUnionPlace reads as one borrow is visited as one, and `strip` receives its first
+// borrow member. It calls `leave` once
 // the borrow's referent is walked. A borrow `strip` rejects is kept as it is, with its referent
-// unchanged. The walk descends into objects, tuples and borrows, and keeps any other type as
-// it is.
+// unchanged. The walk descends into objects, tuples and borrows, and keeps any other type,
+// including any other union, as it is.
 func rewriteBorrows(t soltype.Type, strip func(*soltype.RefType) bool, leave func()) soltype.Type {
 	return t.Accept(&borrowRewriter{strip: strip, leave: leave}, soltype.Positive)
 }
@@ -690,14 +715,13 @@ func (v *borrowRewriter) EnterType(t soltype.Type, pol soltype.Polarity) soltype
 		if t.Lt == nil {
 			return soltype.EnterResult{SkipChildren: true}
 		}
-		stripped := v.strip(t)
-		// The referent is walked even when the borrow is kept, so `strip` sees every borrow.
-		inner := t.Inner.Accept(v, pol)
-		v.leave()
-		if !stripped {
+		return v.enterBorrow(t, t.Inner, pol)
+	case *soltype.UnionType:
+		whole, ok := borrowOfUnionPlace(t)
+		if !ok {
 			return soltype.EnterResult{SkipChildren: true}
 		}
-		return soltype.EnterResult{Type: inner, SkipChildren: true}
+		return v.enterBorrow(borrowMembers(t)[0], whole.Inner, pol)
 	case *soltype.ObjectType:
 		// A residual object has no settled property list to walk.
 		return soltype.EnterResult{SkipChildren: soltype.HasResidualElem(t.Elems)}
@@ -705,6 +729,18 @@ func (v *borrowRewriter) EnterType(t soltype.Type, pol soltype.Polarity) soltype
 		return soltype.EnterResult{}
 	}
 	return soltype.EnterResult{SkipChildren: true}
+}
+
+// enterBorrow visits one borrow of referent, passing ref to `strip` to stand for it.
+func (v *borrowRewriter) enterBorrow(ref *soltype.RefType, referent soltype.Type, pol soltype.Polarity) soltype.EnterResult {
+	stripped := v.strip(ref)
+	// The referent is walked even when the borrow is kept, so `strip` sees every borrow.
+	inner := referent.Accept(v, pol)
+	v.leave()
+	if !stripped {
+		return soltype.EnterResult{SkipChildren: true}
+	}
+	return soltype.EnterResult{Type: inner, SkipChildren: true}
 }
 
 func (v *borrowRewriter) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type {
@@ -731,7 +767,11 @@ func refLowerBounds(v *soltype.TypeVarType, seen set.Set[*soltype.TypeVarType]) 
 			}
 			out = append(out, refs...)
 		default:
-			return nil, false
+			whole, ok := borrowOfUnionPlace(lb)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, whole)
 		}
 	}
 	return out, true
