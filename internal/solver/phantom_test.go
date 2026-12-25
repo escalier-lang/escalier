@@ -16,7 +16,7 @@ func TestInferPhantomArgumentsCompareEqual(t *testing.T) {
 	// The warning `type Deep<T> = {a: Deep<{b: T}>}` draws, shared by the cases that declare it on
 	// the source's second line.
 	deepIsPhantom := []string{
-		"2:15-2:16: no argument passed to type parameter T can appear in the type, so " +
+		"2:15-2:16: type parameter T has no effect, because it is only passed on to other type arguments; " +
 			"Deep<number> and Deep<string> are the same type",
 	}
 	tests := []struct {
@@ -59,9 +59,9 @@ func TestInferPhantomArgumentsCompareEqual(t *testing.T) {
 				val d: P<string> = make()
 			`,
 			want: []string{
-				"3:12-3:13: no argument passed to type parameter U can appear in the type, so " +
+				"3:12-3:13: type parameter U has no effect, because it is only passed on to other type arguments; " +
 					"Q<number> and Q<string> are the same type",
-				"2:12-2:13: no argument passed to type parameter T can appear in the type, so " +
+				"2:12-2:13: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"P<number> and P<string> are the same type",
 			},
 		},
@@ -132,7 +132,7 @@ func TestInferPhantomParamWarns(t *testing.T) {
 			name: "ParameterOccursOnlyAtAnUnreachablePosition",
 			src:  `type Deep<T> = {a: Deep<{b: T}>}`,
 			want: []string{
-				"1:11-1:12: no argument passed to type parameter T can appear in the type, so " +
+				"1:11-1:12: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Deep<number> and Deep<string> are the same type",
 			},
 		},
@@ -145,7 +145,7 @@ func TestInferPhantomParamWarns(t *testing.T) {
 			name: "UnreachableParameterIsStillWarnedWhenUnderscored",
 			src:  `type Deep<_T> = {a: Deep<{b: _T}>}`,
 			want: []string{
-				"1:11-1:13: no argument passed to type parameter _T can appear in the type, so " +
+				"1:11-1:13: type parameter _T has no effect, because it is only passed on to other type arguments; " +
 					"Deep<number> and Deep<string> are the same type",
 			},
 		},
@@ -155,7 +155,7 @@ func TestInferPhantomParamWarns(t *testing.T) {
 			name: "OtherParametersStayNamedInTheMessage",
 			src:  `type Slot<T, U> = {here: U, deeper: Slot<{b: T}, U>}`,
 			want: []string{
-				"1:11-1:12: no argument passed to type parameter T can appear in the type, so " +
+				"1:11-1:12: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Slot<number, U> and Slot<string, U> are the same type",
 			},
 		},
@@ -233,7 +233,7 @@ func TestInferPhantomArgumentSurvivesInTheRenderedType(t *testing.T) {
 		declare fn f(p: Deep<number>) -> Deep<number>
 	`)
 	require.Equal(t, []string{
-		"2:13-2:14: no argument passed to type parameter T can appear in the type, so " +
+		"2:13-2:14: type parameter T has no effect, because it is only passed on to other type arguments; " +
 			"Deep<number> and Deep<string> are the same type",
 	}, messagesWithSpan(t, errs))
 	require.Equal(t, "Deep<string>", values["d"])
