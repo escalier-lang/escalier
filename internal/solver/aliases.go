@@ -3,6 +3,7 @@ package solver
 import (
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/provenance"
+	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
 )
 
@@ -243,6 +244,7 @@ func (c *checker) resolveLifetimeParams(lvl int, ltParams []*ast.LifetimeParam) 
 func (c *checker) inferAliasBody(sh *aliasShell) {
 	// An alias names a type for every place that writes it, so a function type written with
 	// no lifetime in its body holds no borrow, as it does in a module-level binding.
+	defer markDeclOwnedLifetimes(sh.def)
 	defer c.elideFuncsAs(elideStatic)()
 	defer c.enterElisionDecl(sh.decl.Name.Name, true)()
 	prevNS := c.classNamespace
@@ -279,6 +281,22 @@ func (c *checker) inferAliasBody(sh *aliasShell) {
 	}
 	sh.def.Body = body
 	sh.declClean = sh.paramsClean && sh.decl.TypeAnn != nil && quiet()
+}
+
+// markDeclOwnedLifetimes sets DeclOwned on each lifetime def's body writes other than def's own
+// lifetime parameters. def.Body must be resolved.
+func markDeclOwnedLifetimes(def *AliasDef) {
+	if def.Body == nil {
+		return
+	}
+	written := &lifetimeCollector{out: set.NewSet[*soltype.LifetimeVar]()}
+	def.Body.Accept(written, soltype.Positive)
+	for _, lp := range def.LifetimeParams {
+		written.out.Remove(lp.Var)
+	}
+	for lv := range written.out {
+		lv.DeclOwned = true
+	}
 }
 
 // buildAliasInstance resolves a use-site reference to a registered alias into an AliasType

@@ -47,6 +47,11 @@ type LifetimeVar struct {
 	// param lifetime, Join false, which originates at a borrow parameter and renders
 	// under its own name. The distinction governs coalesceLifetime.
 	Join bool
+
+	// DeclOwned marks a lifetime the body of an interface or a type alias writes and its
+	// parameters do not name, as the elided one in `interface I { get(&self) -> &{x: number} }`.
+	// Every reference to I shares it, so the type of a value stored as an I does not show it.
+	DeclOwned bool
 }
 
 // BoundsAt returns a lifetime variable's polarity-relevant bounds. In Positive
