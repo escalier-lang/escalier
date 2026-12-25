@@ -72,6 +72,12 @@ type CannotConstrainError struct {
 	// identity.
 	shownSub, shownSuper soltype.Type
 
+	// wantMember is the member of an object Super that an object Sub does not fill, and
+	// gotMember is the member Sub declares in its place. Message names the two instead of
+	// rendering both operands as `object`. gotMember is nil when Sub declares nothing in its
+	// place, and wantMember is nil when no single member decided the mismatch.
+	wantMember, gotMember soltype.ObjTypeElem
+
 	// commitUnion and commitVar breadcrumb a failure back to a union-super trial that pinned a
 	// var. After `"hi" <: (T | number)` commits T, a later use of T as number fails here while
 	// propagating T's lower bound. The var arm sets these so Message names the union choice,
@@ -3492,7 +3498,10 @@ func (e *AsyncThrowsClauseError) Message() string {
 }
 
 func (e *CannotConstrainError) Message() string {
-	msg := fmt.Sprintf("cannot constrain %s <: %s", describe(shownOr(e.shownSub, e.Sub)), describe(shownOr(e.shownSuper, e.Super)))
+	msg, ok := describeMemberMismatch(e.wantMember, e.gotMember)
+	if !ok {
+		msg = fmt.Sprintf("cannot constrain %s <: %s", describe(shownOr(e.shownSub, e.Sub)), describe(shownOr(e.shownSuper, e.Super)))
+	}
 	if e.commitUnion != nil {
 		// An earlier value committed the e.commitVar branch of e.commitUnion, pinning that
 		// var. This later use forces an incompatible bound onto the same var, so the
@@ -3501,6 +3510,54 @@ func (e *CannotConstrainError) Message() string {
 			describe(e.commitVar), describe(e.commitUnion), describe(e.Super))
 	}
 	return msg
+}
+
+// describeMemberMismatch renders how an object source fails the member want of an object target.
+// got is the member the source declares in its place, or nil when it declares none. For the
+// target `{(n: number) -> string}`:
+//
+//   - `{}` gives "object is missing a call signature".
+//   - `{new (n: number) -> string}` gives "object declares a construct signature, not a call
+//     signature".
+//
+// ok is false when want is nil. It is also false when both members are of one kind, since the
+// kind is then not what differs.
+func describeMemberMismatch(want, got soltype.ObjTypeElem) (msg string, ok bool) {
+	if want == nil {
+		return "", false
+	}
+	wantKind := memberKind(want)
+	if got == nil {
+		return "object is missing " + wantKind, true
+	}
+	gotKind := memberKind(got)
+	if gotKind == wantKind {
+		return "", false
+	}
+	if name := soltype.ObjElemName(want); name != "" {
+		return fmt.Sprintf("object declares member `%s` as %s, not %s", soltype.DisplayMemberName(name), gotKind, wantKind), true
+	}
+	return fmt.Sprintf("object declares %s, not %s", gotKind, wantKind), true
+}
+
+// memberKind names the kind of an object member with its article, such as "a method". Unlike
+// memberForm it leaves out the member's modifiers and receiver.
+func memberKind(elem soltype.ObjTypeElem) string {
+	switch elem.(type) {
+	case *soltype.PropertyElem:
+		return "a property"
+	case *soltype.MethodElem:
+		return "a method"
+	case *soltype.GetterElem:
+		return "a getter"
+	case *soltype.SetterElem:
+		return "a setter"
+	case *soltype.CallableElem:
+		return "a call signature"
+	case *soltype.ConstructorElem:
+		return "a construct signature"
+	}
+	return "a member"
 }
 
 func (e *FuncArityMismatchError) Message() string {

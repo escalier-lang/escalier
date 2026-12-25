@@ -1812,7 +1812,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 					if subCtor, has := sub.Constructor(); has {
 						errs = append(errs, c.constrain(overloadReadType(subCtor.Signatures), overloadReadType(superCtor.Signatures), seen, mutCtx)...)
 					} else {
-						errs = append(errs, &CannotConstrainError{Sub: sub, Super: sup})
+						errs = append(errs, missingSignature(sub, sup, superCtor))
 					}
 					continue
 				}
@@ -1835,7 +1835,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 							overloadReadType(superCall.Signatures),
 							seen, mutCtx)...)
 					} else {
-						errs = append(errs, &CannotConstrainError{Sub: sub, Super: sup})
+						errs = append(errs, missingSignature(sub, sup, superCall))
 					}
 					continue
 				}
@@ -3274,7 +3274,28 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
 		}
 	}
-	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup}}
+	// TODO(#864): let a property fill a method, getter, or setter requirement its type meets.
+	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
+}
+
+// missingSignature returns the error for an object sub that lacks want, a call or construct
+// signature that sup requires. When sub carries the other signature and sup does not require
+// that one, the error names it as what sub declares instead.
+func missingSignature(sub, sup *soltype.ObjectType, want soltype.ObjTypeElem) *CannotConstrainError {
+	err := &CannotConstrainError{Sub: sub, Super: sup, wantMember: want}
+	switch want.(type) {
+	case *soltype.CallableElem:
+		ctor, has := sub.Constructor()
+		if _, required := sup.Constructor(); has && !required {
+			err.gotMember = ctor
+		}
+	case *soltype.ConstructorElem:
+		call, has := sub.Callable()
+		if _, required := sup.Callable(); has && !required {
+			err.gotMember = call
+		}
+	}
+	return err
 }
 
 // constrainGetterIntoProp checks the sub's getter g against the property requirement prop,
