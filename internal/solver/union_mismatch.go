@@ -47,6 +47,17 @@ func (m *unionMismatch) message() string {
 		tag, got, describe(m.want))
 }
 
+// maxUnionMismatchDepth bounds how many union mismatches are explained inside another. Two
+// recursive types can each fail on a property of their own and refer to each other, as in
+//
+//	type S = {tag: "a", next: T, x: number}
+//	type T = {tag: "a", next: S, y: number}
+//
+// checked against a pair of types that want a string for `x` and `y`. Explaining S then
+// explains T, which explains S again without end. A message also grows harder to read with each
+// mismatch it nests, so the bound is small.
+const maxUnionMismatchDepth = 1
+
 // unionObjectMember is one object member of a union. written is the member as the union holds
 // it, and obj is the object type it stands for.
 type unionObjectMember struct {
@@ -58,8 +69,11 @@ type unionObjectMember struct {
 // no tag decides the mismatch. isObjects reports whether sub is an object and super is a union
 // with an object member, and the mismatch is always nil when it is false.
 //
+// depth counts the mismatches this one is a cause of. The mismatch is nil past
+// maxUnionMismatchDepth, which leaves the caller to render the operands.
+//
 // The check runs under a probe, so it records no bound.
-func (c *Context) explainUnionMismatch(sub, super soltype.Type) (mismatch *unionMismatch, isObjects bool) {
+func (c *Context) explainUnionMismatch(sub, super soltype.Type, depth int) (mismatch *unionMismatch, isObjects bool) {
 	union, isUnion := super.(*soltype.UnionType)
 	if !isUnion {
 		return nil, false
@@ -72,6 +86,9 @@ func (c *Context) explainUnionMismatch(sub, super soltype.Type) (mismatch *union
 	members := c.unionObjectMembers(union, 0)
 	if len(members) == 0 {
 		return nil, false
+	}
+	if depth > maxUnionMismatchDepth {
+		return nil, true
 	}
 	return c.tagMismatch(sub, obj, members), true
 }

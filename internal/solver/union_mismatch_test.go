@@ -54,6 +54,23 @@ func TestAnObjectRejectedAgainstAUnionSaysWhy(t *testing.T) {
 			src:  `val s: {tag: "a", v: {k: 1} | {k: 2}} | {tag: "b"} = {tag: "a", v: {k: 3}}`,
 			want: []string{"1:72-1:73: object does not match the union member with `tag` \"a\": object matches no member of the union: `k` is 3, expected 1 | 2"},
 		},
+		// Each type fails on its own property and refers to the other, so the explanation has
+		// no end of its own.
+		"MutuallyRecursiveMembers": {
+			src: `
+				type S = {tag: "a", next: T, x: number}
+				type T = {tag: "a", next: S, y: number}
+				type A = {tag: "a", next: A2 | B, x: string}
+				type A2 = {tag: "a", next: A | B, y: string}
+				type B = {tag: "b"}
+				declare val s: S
+				val r: A | B = s
+			`,
+			want: []string{"8:20-8:21: object does not match the union member with `tag` \"a\": " +
+				"object does not match the union member with `tag` \"a\": " +
+				"cannot constrain {tag: \"a\", next: T, x: number} <: A | B; " +
+				"cannot constrain number <: string; cannot constrain number <: string"},
+		},
 		"ANonObjectMemberIsLeftOut": {
 			src:  `val s: {tag: "a"} | {tag: "b"} | undefined = {tag: "c"}`,
 			want: []string{"1:52-1:55: object matches no member of the union: `tag` is \"c\", expected \"a\" | \"b\""},

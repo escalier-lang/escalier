@@ -1075,7 +1075,7 @@ func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
 	}
 	reported := set.NewSet[diagnostic]()
 	for _, e := range errs {
-		if !c.stampBlame(n, e) {
+		if !c.stampBlame(n, e, 0) {
 			continue
 		}
 		d := diagnostic{span: e.Span(), msg: e.Message()}
@@ -1089,8 +1089,9 @@ func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
 
 // stampBlame gives e the Prov table and the constraint node n, which its Span and Related read,
 // and the display copies its message renders. It returns false for an error that is not to be
-// reported.
-func (c *checker) stampBlame(n ast.Node, e SolverError) bool {
+// reported. depth is 0 for an error reported on its own, and one more than the enclosing error's
+// for the cause of a union mismatch.
+func (c *checker) stampBlame(n ast.Node, e SolverError, depth int) bool {
 	switch err := e.(type) {
 	case *CannotConstrainError:
 		err.prov, err.site = c.prov, n
@@ -1098,12 +1099,12 @@ func (c *checker) stampBlame(n ast.Node, e SolverError) bool {
 		// This runs for a reported error alone. constrain also fails inside trials whose errors
 		// are discarded, and explaining those would repeat the work at every level of a nested
 		// union.
-		err.unionMismatch, err.isObjectUnion = c.ctx.explainUnionMismatch(err.Sub, err.Super)
+		err.unionMismatch, err.isObjectUnion = c.ctx.explainUnionMismatch(err.Sub, err.Super, depth)
 		if m := err.unionMismatch; m != nil {
 			causes := m.causes
 			m.causes = nil
 			for _, cause := range causes {
-				if c.stampBlame(n, cause) {
+				if c.stampBlame(n, cause, depth+1) {
 					m.causes = append(m.causes, cause)
 				}
 			}
