@@ -117,7 +117,7 @@ func (c *checker) setClosureRetention(scope *Scope, lvl int, closure ast.Func, f
 		// the body.
 		_, isLocal := bindingDecl(b).(*ast.VarDecl)
 		value := schemeBody(b.Schemes[0])
-		local := isLocal && !c.inScript() && c.fn != nil && len(borrowMembers(value)) == 0 &&
+		local := isLocal && !c.inScript() && c.fn != nil && !mayBeBorrow(value) &&
 			len(shortFuncLifetimes(value)) == 0 && c.holdsOnlyFrameBorrows(value)
 		allLocal = allLocal && local
 		if ft.Lt == nil {

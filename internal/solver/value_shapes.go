@@ -34,6 +34,12 @@ func borrowMembers(t soltype.Type) []*soltype.RefType {
 	return out
 }
 
+// mayBeBorrow reports whether a value of type t may be a borrow, as one of type `&A` or
+// `&A | B` may. Unlike holdsBorrow it doesn't read a variable's bounds.
+func mayBeBorrow(t soltype.Type) bool {
+	return len(borrowMembers(t)) > 0
+}
+
 // isBorrowUnion reports whether t is a union with at least one borrow member and no owned one,
 // as `&A | &B` and `&A | string` are.
 func isBorrowUnion(t soltype.Type) bool {
