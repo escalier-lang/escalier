@@ -311,6 +311,8 @@ func TestBorrowOfUnionKeepsItsMutability(t *testing.T) {
 			src:  `fn f(q: &mut ({x: number} | {x: number, y: number})) { q.x = 1 }`,
 		},
 		{
+			// z is a borrow, so the `mut` on its binding has no effect.
+			// TODO(#2223): report the `val mut` itself.
 			name: "MutReborrowOfAnImmutableBorrowInAMutBinding",
 			src: `fn f(q: &({x: number} | string)) {
 	val mut z = q
@@ -319,6 +321,8 @@ func TestBorrowOfUnionKeepsItsMutability(t *testing.T) {
 			want: []string{"3:10-3:16: cannot constrain immutable object <: mutable object"},
 		},
 		{
+			// z is a borrow, so the `mut` on its binding has no effect.
+			// TODO(#2223): report the `val mut` itself.
 			name: "WriteThroughAnImmutableBorrowInAMutBinding",
 			src: `fn f(q: &({x: number} | {x: string})) {
 	val mut z = q
