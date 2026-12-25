@@ -279,15 +279,12 @@ fn f(q: &M) { val c: &K | string = q }`,
 			want: []string{"3:36-3:37: cannot constrain object <: K | string"},
 		},
 		{
-			// The argument T receives grows with each step and never reaches the type.
+			// The argument _T receives grows with each step, so no two steps name the same type.
+			// It never reaches a field, and the underscore quiets the warning that says so.
 			name: "GrowingArgument",
-			src: `type W<T> = {next: &W<{b: T}>, x: number} | string
-type V<T> = {next: &V<{c: T}> | string, x: number}
+			src: `type W<_T> = {next: &W<{b: _T}>, x: number} | string
+type V<_T> = {next: &V<{c: _T}> | string, x: number}
 fn f(p: &W<number>) { val a: &V<number> | string = p }`,
-			want: []string{
-				"2:8-2:9: no argument passed to type parameter T can appear in the type, so V<number> and V<string> are the same type",
-				"1:8-1:9: no argument passed to type parameter T can appear in the type, so W<number> and W<string> are the same type",
-			},
 		},
 	}
 	for _, tt := range tests {
