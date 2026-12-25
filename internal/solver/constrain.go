@@ -1914,7 +1914,15 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 						continue
 					}
 					if !superProp.Optional {
-						errs = append(errs, &MissingPropertyError{Sub: sub, Super: sup, Name: superProp.Name})
+						// A method does not fill a property. Codegen binds the receiver of
+						// `obj.m` when `m` is typed as a method, so reading one through a
+						// property type would lose `this`. A field read reports the member as
+						// missing, since it asks for a value and not for a kind of member.
+						missing := &MissingPropertyError{Sub: sub, Super: sup, Name: superProp.Name}
+						if member, declared := sub.ReadMember(superProp.Name); declared && !fieldRead {
+							missing.found = member
+						}
+						errs = append(errs, missing)
 					}
 					continue
 				}
@@ -1969,7 +1977,9 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 					if !ok {
 						continue
 					}
-					if _, ok := sup.Prop(subProp.Name); ok {
+					// A method, getter, or setter of the super names the property too, and the
+					// depth loop checked the property against it.
+					if _, ok := sup.Member(subProp.Name); ok {
 						continue
 					}
 					if _, absorbed := c.indexSignatureFor(sup, c.memberKeyType(subProp.Name), seen); absorbed {
@@ -3222,8 +3232,9 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 // constrainObjMember checks a method, getter, or setter requirement on an object super
 // against the sub's same-named member by variance: a method by its receiver-stripped
 // callable signature (first arm; overload dispatch is E1), a getter covariantly, a setter
-// contravariantly. An accessor's throws position is covariant in both cases. A missing or
-// wrong-kind member fails.
+// contravariantly. An accessor's throws position is covariant in both cases. A property of the
+// sub fills any of the three when constrainPropIntoMember admits it. A missing member fails, and
+// so does one of any other kind.
 //
 // A setter requirement resolves the sub's setter half and every other requirement its
 // getter half, so a sub carrying an accessor pair satisfies both requirements whichever
@@ -3243,6 +3254,9 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return nil
 		}
 		return []SolverError{&MissingPropertyError{Sub: sub, Super: sup, Name: name}}
+	}
+	if prop, isProp := subElem.(*soltype.PropertyElem); isProp {
+		return c.constrainPropIntoMember(prop, superElem, sub, sup, seen, mutCtx)
 	}
 	switch se := superElem.(type) {
 	case *soltype.MethodElem:
@@ -3274,8 +3288,43 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
 		}
 	}
-	// TODO(#864): let a property fill a method, getter, or setter requirement its type meets.
 	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
+}
+
+// constrainPropIntoMember checks the sub's property prop against a method, getter, or setter
+// requirement superElem, which names the same member. A property read or write raises nothing and
+// binds no receiver, so it meets whatever throws clause and receiver the requirement declares.
+//
+//   - A method is called through the property, so the property's type must be a function that
+//     covers every arm of the method.
+//   - A getter reads the property, so the property's type is checked covariantly. An optional
+//     property may read as `undefined`, which the getter's type must then admit.
+//   - A setter writes the property, so its parameter flows into the property's type. A readonly
+//     property fills no setter.
+func (c *Context) constrainPropIntoMember(
+	prop *soltype.PropertyElem, superElem soltype.ObjTypeElem, sub, sup *soltype.ObjectType, seen *seenPairs, mutCtx bool,
+) []SolverError {
+	switch se := superElem.(type) {
+	case *soltype.MethodElem:
+		if prop.Optional && !se.Optional {
+			return []SolverError{&OptionalPropertyError{Sub: sub, Super: sup, Name: prop.Name}}
+		}
+		if len(se.Signatures) > 0 {
+			return c.constrain(prop.Type, methodReadType(se), seen, mutCtx)
+		}
+	case *soltype.GetterElem:
+		errs := c.constrain(prop.Type, se.Type, seen, mutCtx)
+		if prop.Optional {
+			errs = append(errs, c.constrain(&soltype.UndefinedType{}, se.Type, seen, mutCtx)...)
+		}
+		return errs
+	case *soltype.SetterElem:
+		if prop.Readonly {
+			return []SolverError{&ReadonlyFieldSubtypeError{Field: prop.Name}}
+		}
+		return c.constrain(se.Param.Type, prop.Type, seen, mutCtx)
+	}
+	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: prop}}
 }
 
 // missingSignature returns the error for an object sub that lacks want, a call or construct

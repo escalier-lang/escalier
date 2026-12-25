@@ -159,8 +159,11 @@ type MissingPropertyError struct {
 	Sub, Super *soltype.ObjectType
 	Name       string
 	Primitive  soltype.Type
-	prov       NodeResolver // M2.5: type→node index (§3.5)
-	site       ast.Node     // M2.5: constraint node fallback when the property var has no entry
+	// found is the method, getter, or setter Sub declares under Name, which Message names. It is
+	// nil when Sub declares no such member and when the requirement is a field read.
+	found soltype.ObjTypeElem
+	prov  NodeResolver // M2.5: type→node index (§3.5)
+	site  ast.Node     // M2.5: constraint node fallback when the property var has no entry
 }
 
 // InexactIntoExactError fires on ObjectType <: ObjectType when the super is exact
@@ -3653,6 +3656,13 @@ func (e *SpreadNotObjectError) Message() string {
 }
 
 func (e *MissingPropertyError) Message() string {
+	if e.found != nil {
+		if want, ok := e.Super.Prop(e.Name); ok {
+			if msg, ok := describeMemberMismatch(want, e.found); ok {
+				return msg
+			}
+		}
+	}
 	return "object is missing property: " + soltype.DisplayMemberName(e.Name)
 }
 
