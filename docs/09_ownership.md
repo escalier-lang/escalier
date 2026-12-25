@@ -468,6 +468,19 @@ fn setup() {
 Moving `b.click()` above `render(&count)` makes `setup` check, since `b` is no
 longer live at the render.
 
+A method in an object type has a lifetime too, written ahead of its name as in
+`{'a m(&self) -> number}`. Written without one, it takes the lifetime a `fn`
+takes in the same place. A property holding a closure that borrows fills such a
+method for as long as the borrow lives:
+
+```esc
+declare fn take(t: &{m(&self) -> number}) -> number
+
+fn f(p: &{x: number}) -> number {
+    return take(&{m: fn () { return p.x }})
+}
+```
+
 A function's lifetime is checked like a borrow's lifetime. A function flows into
 a `'a fn` slot only when its borrows live at least as long as `'a`. A parameter
 written `fn` with no lifetime is kept for the call alone, so its body cannot pass
@@ -742,8 +755,8 @@ Specified above but not yet enforced:
   closure takes its type, which holds no borrow. Assigning a closure that
   borrows to it later is rejected until the slot is annotated with a function
   type.
-- **Callbacks inside a `.d.ts` interface.** A callback property of an interface
-  converts to `fn` with no lifetime, which an interface reads as `'static`. A
+- **Callbacks inside a `.d.ts` interface.** A callback property or a method of
+  an interface converts to one with no lifetime, which an interface reads as `'static`. A
   closure that borrows a local is rejected there even when the callee only
   calls it during the call.
 - **Retained closures reached indirectly.** A closure is found in a parameter

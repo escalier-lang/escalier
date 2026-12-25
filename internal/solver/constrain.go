@@ -3553,6 +3553,7 @@ func callableView(ft *soltype.FuncType) *soltype.FuncType {
 		Inexact:        ft.Inexact,
 		TypeParams:     ft.TypeParams,
 		LifetimeParams: ft.LifetimeParams,
+		Lt:             ft.Lt,
 	}
 }
 

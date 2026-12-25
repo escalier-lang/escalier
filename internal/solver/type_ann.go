@@ -382,6 +382,26 @@ type objAnnLowering struct {
 	// callable is the element the first `fn (…) -> T` member produced, nil until one is
 	// lowered. A later one appends its arm here.
 	callable *soltype.CallableElem
+	// methodLts maps the name of each method already lowered to its first arm's lifetime.
+	methodLts map[string]soltype.Lifetime
+}
+
+// methodLifetime returns the lifetime of the method arm fn declares under name. The arms of an
+// overloaded method describe one function, so an arm written with no lifetime takes the first
+// arm's.
+func (l *objAnnLowering) methodLifetime(name string, fn *ast.FuncTypeAnn) soltype.Lifetime {
+	first, overload := l.methodLts[name]
+	if overload && fn.Lifetime == nil {
+		return first
+	}
+	lt := l.c.funcAnnLifetime(fn, l.lvl)
+	if !overload {
+		if l.methodLts == nil {
+			l.methodLts = map[string]soltype.Lifetime{}
+		}
+		l.methodLts[name] = lt
+	}
+	return lt
 }
 
 // lower turns one written member into the element it contributes to the object.
@@ -413,7 +433,9 @@ func (l *objAnnLowering) lower(elem ast.ObjTypeAnnElem) (soltype.ObjTypeElem, bo
 		if !ok {
 			return nil, true
 		}
+		lt := l.methodLifetime(name, elem.Fn)
 		sig := l.c.mustResolveFuncTypeAnn(l.scope, elem.Fn, elem.Receiver, l.lvl)
+		sig.Lt = lt
 		return &soltype.MethodElem{
 			Name:       name,
 			Signatures: []*soltype.FuncType{sig},
@@ -1375,25 +1397,31 @@ func restParamSlotShape(p *ast.Param, last bool) (ast.Pat, bool, bool) {
 
 // resolveFuncValueTypeAnn lowers a function type annotation written where a value's type goes,
 // such as `'a fn (x: number) -> number`. It is resolveFuncTypeAnn with the function's own
-// lifetime set: the written one, or the one elidedFuncLifetime picks when none is written.
+// lifetime set to the one funcAnnLifetime returns.
 func (c *checker) resolveFuncValueTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, lvl int) (soltype.Type, bool) {
-	// The lifetime written ahead of `fn` names a lifetime of the enclosing scope, so it
-	// resolves before resolveFuncTypeAnn opens the annotation's own lifetime scope.
-	var lt soltype.Lifetime
-	if ta.Lifetime != nil {
-		lt = c.resolveLifetimeAnn(ta.Lifetime, lvl)
-	} else {
-		lt = c.elidedFuncLifetime(lvl)
-		// A function type a return type writes with no lifetime may hold any input.
-		if c.retLts != nil && lt != nil {
-			c.tieToInputs(lt)
-		}
-	}
+	lt := c.funcAnnLifetime(ta, lvl)
 	t, ok := c.resolveFuncTypeAnn(scope, ta, nil, lvl)
 	if ft, isFn := t.(*soltype.FuncType); isFn {
 		ft.Lt = lt
 	}
 	return t, ok
+}
+
+// funcAnnLifetime returns the lifetime of the function ta declares, as a `fn` type or as a
+// method of an object type. It is the written one, the `'a` of `'a fn () -> R` or of
+// `{'a m(&self) -> R}`, or the one elidedFuncLifetime picks when none is written. A written
+// lifetime names one of the enclosing scope, so call this before resolveFuncTypeAnn opens the
+// annotation's own lifetime scope.
+func (c *checker) funcAnnLifetime(ta *ast.FuncTypeAnn, lvl int) soltype.Lifetime {
+	if ta.Lifetime != nil {
+		return c.resolveLifetimeAnn(ta.Lifetime, lvl)
+	}
+	lt := c.elidedFuncLifetime(lvl)
+	// A function type a return type writes with no lifetime may hold any input.
+	if c.retLts != nil && lt != nil {
+		c.tieToInputs(lt)
+	}
+	return lt
 }
 
 // resolveFuncTypeAnn lowers a function type annotation `fn<T>(p: A, ...) -> R` into a

@@ -108,11 +108,6 @@ func TestAPropertyFillsAMemberOfAnotherKind(t *testing.T) {
 				val r = take(s)
 			`,
 		},
-		// A method's type has no lifetime to say how long the closure's borrow lives.
-		"AClosureThatHoldsABorrow": {
-			src:  "fn f(p: &{x: number}) -> {m(&self) -> number} { return {m: fn () { return p.x }} }",
-			want: []string{"this closure borrows `p`, but its destination keeps it for 'static; pass a function that borrows nothing"},
-		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
