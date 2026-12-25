@@ -1589,6 +1589,10 @@ func (p *Printer) printObjTypeAnnElem(elem ast.ObjTypeAnnElem) {
 		p.writeString("new")
 		p.printFuncTypeAnnTail(e.Fn)
 	case *ast.MethodTypeAnn:
+		if e.Fn.Lifetime != nil {
+			p.printLifetimeAnn(e.Fn.Lifetime)
+			p.writeString(" ")
+		}
 		p.printObjKey(e.Name)
 		if e.Optional {
 			// Before the type parameters, which is where the parser reads

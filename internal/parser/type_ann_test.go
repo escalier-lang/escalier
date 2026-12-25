@@ -506,6 +506,36 @@ func TestParseMisplacedLifetime(t *testing.T) {
 	}
 }
 
+// TestParseMemberLifetime asserts that a lifetime ahead of an object type member is accepted
+// on a method alone.
+func TestParseMemberLifetime(t *testing.T) {
+	t.Parallel()
+	const misplaced = "a lifetime ahead of an object type member must precede a method"
+	tests := map[string]struct {
+		input string
+		want  []string
+	}{
+		"Method":         {input: "{'a m(&self) -> number}"},
+		"MethodNamedGet": {input: "{'a get(&self) -> number}"},
+		"SecondMember":   {input: "{x: number, 'static m() -> number}"},
+		"Property":       {input: "{'a p: number}", want: []string{misplaced}},
+		"Getter":         {input: "{'a get x(&self) -> number}", want: []string{misplaced}},
+		"Setter":         {input: "{'a set x(&mut self, v: number)}", want: []string{misplaced}},
+		"CallSignature":  {input: "{'a (x: number) -> number}", want: []string{misplaced}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, errors := parseTypeAnnSrc(t, tt.input)
+			got := make([]string, 0, len(errors))
+			for _, err := range errors {
+				got = append(got, err.Message)
+			}
+			require.Equal(t, append([]string{}, tt.want...), got)
+		})
+	}
+}
+
 // The mapped-type modifiers that open with `-` keep working, since each requires
 // its own following token rather than a number.
 func TestMappedTypeMinusModifiers(t *testing.T) {

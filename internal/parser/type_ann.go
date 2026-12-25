@@ -884,7 +884,17 @@ func (p *Parser) objTypeAnnElem() ast.ObjTypeAnnElem {
 		}
 		return nil
 	}
-	elem := p.objTypeAnnElemInner()
+	start := p.lexer.peek().Span.Start
+	lifetime := p.parseOptLifetimeAnn()
+	elem := p.objTypeAnnElemInner(start)
+	if lifetime != nil {
+		if method, ok := elem.(*ast.MethodTypeAnn); ok {
+			// `'a m(&self) -> R` bounds the borrows the method holds by 'a.
+			method.Fn.SetLifetime(lifetime)
+		} else {
+			p.reportError(lifetime.Span(), "a lifetime ahead of an object type member must precede a method")
+		}
+	}
 	attachDoc(elem, doc)
 	return elem
 }
@@ -900,11 +910,11 @@ func (p *Parser) elemSpanFrom(start ast.Location) ast.Span {
 	return ast.Span{Start: start, End: p.lexer.lastCodeLoc(), SourceID: p.lexer.source.ID}
 }
 
-func (p *Parser) objTypeAnnElemInner() ast.ObjTypeAnnElem {
+// objTypeAnnElemInner parses a member that opens at start, which is its lifetime, first
+// modifier, or name. The caller has consumed the lifetime. Every branch below closes the
+// member's range with elemSpanFrom.
+func (p *Parser) objTypeAnnElemInner(start ast.Location) ast.ObjTypeAnnElem {
 	token := p.lexer.peek()
-	// The member opens here, at its first modifier or name. Every branch below
-	// closes its range with elemSpanFrom.
-	start := token.Span.Start
 
 	// Handle rest spread syntax: ...T
 	if token.Type == DotDotDot {
