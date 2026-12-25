@@ -2031,7 +2031,12 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			if !ok {
 				return []SolverError{&CannotConstrainError{Sub: sub, Super: sup}}
 			}
-			return c.constrain(body, sup, seen, mutCtx)
+			errs := c.constrain(body, sup, seen, mutCtx)
+			// The projected body has no trace of what the instance's fields borrow, so a
+			// `C<'a>` stored as an interface would lose its 'a. This reads the bounds that
+			// comparing the members recorded, so it runs after them.
+			c.boundHiddenLifetimes(sub, body, sup)
+			return errs
 		}
 		// A ClassType against any other concrete falls through to the var arms below.
 	case *soltype.GeneratorType:
@@ -3288,6 +3293,125 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 		}
 	}
 	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
+}
+
+// boundHiddenLifetimes requires each borrow an instance of ct holds, and target does not show,
+// to outlive the lifetime of every method target declares. A method reads the instance it was
+// called on, so it holds what the instance holds. A method with no lifetime is 'static. body is
+// ct's projected members.
+//
+// The borrows are the ones ct's lifetime and type arguments write. A type argument that is
+// still a type variable contributes what its lower bounds hold. target shows a borrow when a
+// method's return type writes a lifetime the borrow outlives. `Iterable<&'b T>` shows what an
+// `Array<&'a T>` holds, so the array is not bounded by the interface's 'static methods.
+//
+// Call this after constraining body into target, which records those bounds.
+func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
+	held := newHeldLifetimeCollector()
+	ct.Accept(held, soltype.Positive)
+	if len(held.lts) == 0 {
+		return
+	}
+	shown := newHeldLifetimeCollector()
+	// passed gathers what body's methods return where target returns a class whose type
+	// arguments can carry a borrow.
+	passed := newHeldLifetimeCollector()
+	var slots []soltype.Lifetime
+	for _, elem := range target.Elems {
+		method, isMethod := elem.(*soltype.MethodElem)
+		if !isMethod {
+			continue
+		}
+		member, _ := body.ReadMember(method.Name)
+		filler, _ := member.(*soltype.MethodElem)
+		for _, sig := range method.Signatures {
+			sig.Ret.Accept(shown, soltype.Positive)
+			// Comparing two instances of a class records nothing for a parameter only its
+			// `&mut self` methods use, as `Iterator<T>` uses T. The borrow is then read from
+			// the type arguments themselves.
+			if filler != nil && classArgsCarryBorrow(sig.Ret) {
+				for _, fill := range filler.Signatures {
+					fill.Ret.Accept(passed, soltype.Positive)
+				}
+			}
+			if sig.Lt == nil {
+				slots = append(slots, soltype.Static)
+			} else {
+				slots = append(slots, sig.Lt)
+			}
+		}
+	}
+	shownLts, passedLts := set.FromSlice(shown.lts), set.FromSlice(passed.lts)
+	for _, lt := range held.lts {
+		if passedLts.Contains(lt) || outlivesAny(lt, shownLts, set.NewSet[soltype.Lifetime]()) {
+			continue
+		}
+		for _, slot := range slots {
+			c.constrainLt(lt, slot)
+		}
+	}
+}
+
+// classArgsCarryBorrow reports whether t is a class instance with a type argument that writes a
+// lifetime variable or is a type variable, which can stand for a borrow.
+func classArgsCarryBorrow(t soltype.Type) bool {
+	ct, isClass := t.(*soltype.ClassType)
+	if !isClass {
+		return false
+	}
+	for _, arg := range ct.TypeArgs {
+		if _, isVar := arg.(*soltype.TypeVarType); isVar {
+			return true
+		}
+		col := newHeldLifetimeCollector()
+		arg.Accept(col, soltype.Positive)
+		for _, lt := range col.lts {
+			if _, isVar := lt.(*soltype.LifetimeVar); isVar {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// outlivesAny reports whether lt is a variable in lts or has one among its upper bounds,
+// directly or through another variable. visited holds the lifetimes already checked.
+func outlivesAny(lt soltype.Lifetime, lts, visited set.Set[soltype.Lifetime]) bool {
+	lv, isVar := lt.(*soltype.LifetimeVar)
+	if !isVar || visited.Contains(lt) {
+		return false
+	}
+	if lts.Contains(lt) {
+		return true
+	}
+	visited.Add(lt)
+	for _, ub := range lv.UpperBounds {
+		if outlivesAny(ub, lts, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldLifetimeCollector gathers the lifetimes inputLifetimeCollector does, and those in the lower
+// bounds of each type variable it reaches. vars holds the variables already entered.
+type heldLifetimeCollector struct {
+	inputLifetimeCollector
+	vars set.Set[*soltype.TypeVarType]
+}
+
+func newHeldLifetimeCollector() *heldLifetimeCollector {
+	return &heldLifetimeCollector{vars: set.NewSet[*soltype.TypeVarType]()}
+}
+
+func (c *heldLifetimeCollector) EnterType(t soltype.Type, pol soltype.Polarity) soltype.EnterResult {
+	if tv, isVar := t.(*soltype.TypeVarType); isVar && c.depth == 0 && !c.vars.Contains(tv) {
+		c.vars.Add(tv)
+		for _, b := range tv.LowerBounds {
+			b.Accept(c, pol)
+		}
+	}
+	return c.inputLifetimeCollector.EnterType(t, pol)
 }
 
 // constrainPropIntoMember checks the sub's property prop against a method, getter, or setter
