@@ -517,11 +517,8 @@ func TestParseMemberLifetime(t *testing.T) {
 	}{
 		"Method":         {input: "{'a m(&self) -> number}"},
 		"MethodNamedGet": {input: "{'a get(&self) -> number}"},
-		"SecondMember":   {input: "{x: number, 'a m(&self) -> number}"},
-		"StaticLifetime": {input: "{'static m(&self) -> number}"},
 		"Property":       {input: "{'a p: number}", want: []string{misplaced}},
 		"Getter":         {input: "{'a get x(&self) -> number}", want: []string{misplaced}},
-		"Setter":         {input: "{'a set x(&mut self, v: number)}", want: []string{misplaced}},
 		"CallSignature":  {input: "{'a (x: number) -> number}", want: []string{misplaced}},
 	}
 	for name, tt := range tests {

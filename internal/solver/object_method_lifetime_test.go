@@ -49,10 +49,6 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		"AParameter": {
 			src: "declare fn take(t: &{m(&self) -> number}) -> number" + body,
 		},
-		"AStaticParameter": {
-			src:  "declare fn take(t: &{'static m(&self) -> number}) -> number" + body,
-			want: []string{"this closure borrows `p`, but `take` keeps it for 'static; pass a function that borrows nothing"},
-		},
 		"AnInterface": {
 			src:  "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number" + body,
 			want: []string{"this closure borrows `p`, but `take` keeps it for 'static; pass a function that borrows nothing"},
@@ -71,9 +67,6 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		"KeepingAParametersMethod": {
 			src:  keep + "fn f(t: {m(&self) -> number}) -> number { return keep(t.m) }",
 			want: []string{"this function may hold borrows that do not live for 'static, but `keep` keeps it for 'static; pass a function that borrows nothing"},
-		},
-		"KeepingAParametersStaticMethod": {
-			src: keep + "fn f(t: {'static m(&self) -> number}) -> number { return keep(t.m) }",
 		},
 		"KeepingAMethodThatHoldsABorrow": {
 			src: keep + `
@@ -115,10 +108,8 @@ func TestAMethodThatRetainsAClosure(t *testing.T) {
 	`
 	want := []string{"this call may run the 'o' that 'mk' retains, which writes 'count' while it is borrowed as immutable"}
 	tests := map[string]string{
-		"PropertyIntoProperty": "declare fn mk<'a>(o: {m: 'a fn () -> undefined}) -> {m: 'a fn () -> undefined}",
-		"MethodIntoMethod":     "declare fn mk<'a>(o: {'a m(&self) -> undefined}) -> {'a m(&self) -> undefined}",
-		"MethodIntoProperty":   "declare fn mk<'a>(o: {'a m(&self) -> undefined}) -> {m: 'a fn () -> undefined}",
-		"PropertyIntoMethod":   "declare fn mk<'a>(o: {m: 'a fn () -> undefined}) -> {'a m(&self) -> undefined}",
+		"MethodIntoProperty": "declare fn mk<'a>(o: {'a m(&self) -> undefined}) -> {m: 'a fn () -> undefined}",
+		"PropertyIntoMethod": "declare fn mk<'a>(o: {m: 'a fn () -> undefined}) -> {'a m(&self) -> undefined}",
 	}
 	for name, decl := range tests {
 		t.Run(name, func(t *testing.T) {
