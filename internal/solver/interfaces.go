@@ -127,6 +127,7 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	// An interface describes values that may live for the whole program, so a function type
 	// written with no lifetime in a property's type holds no borrow.
+	defer markDeclOwnedLifetimes(sh.def)
 	defer c.elideFuncsAs(elideStatic)()
 	defer c.enterElisionDecl(sh.decls[0].Name.Name, false)()
 	prevNS := c.classNamespace

@@ -3302,8 +3302,12 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 //
 // The borrows are the ones ct's lifetime and type arguments write. A type argument that is
 // still a type variable contributes what its lower bounds hold. target shows a borrow when a
-// method's return type writes a lifetime the borrow outlives. `Iterable<&'b T>` shows what an
-// `Array<&'a T>` holds, so the array is not bounded by the interface's 'static methods.
+// method's return type writes a lifetime the borrow outlives, and that lifetime is not
+// DeclOwned. `Iterable<&'b T>` shows what an `Array<&'a T>` holds, so the array is not bounded by
+// the interface's 'static methods. The type of a value stored as target then writes the
+// lifetime, so one method showing the borrow is enough for all of them.
+//
+// A target with no methods bounds nothing, since only a method carries a lifetime.
 //
 // Call this after constraining body into target, which records those bounds.
 func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
@@ -3353,7 +3357,8 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 }
 
 // classArgsCarryBorrow reports whether t is a class instance with a type argument that writes a
-// lifetime variable or is a type variable, which can stand for a borrow.
+// lifetime variable other than a DeclOwned one, or is a type variable, which can stand for a
+// borrow.
 func classArgsCarryBorrow(t soltype.Type) bool {
 	ct, isClass := t.(*soltype.ClassType)
 	if !isClass {
@@ -3366,7 +3371,7 @@ func classArgsCarryBorrow(t soltype.Type) bool {
 		col := newHeldLifetimeCollector()
 		arg.Accept(col, soltype.Positive)
 		for _, lt := range col.lts {
-			if _, isVar := lt.(*soltype.LifetimeVar); isVar {
+			if lv, isVar := lt.(*soltype.LifetimeVar); isVar && !lv.DeclOwned {
 				return true
 			}
 		}
@@ -3375,10 +3380,10 @@ func classArgsCarryBorrow(t soltype.Type) bool {
 }
 
 // outlivesAny reports whether lt is a variable in lts or has one among its upper bounds,
-// directly or through another variable. visited holds the lifetimes already checked.
+// directly or through another variable. A DeclOwned variable counts as neither. visited holds the lifetimes already checked.
 func outlivesAny(lt soltype.Lifetime, lts, visited set.Set[soltype.Lifetime]) bool {
 	lv, isVar := lt.(*soltype.LifetimeVar)
-	if !isVar || visited.Contains(lt) {
+	if !isVar || lv.DeclOwned || visited.Contains(lt) {
 		return false
 	}
 	if lts.Contains(lt) {

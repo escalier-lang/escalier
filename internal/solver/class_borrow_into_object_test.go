@@ -41,6 +41,16 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			get(&self) -> T { return self.v },
 		}
 	`
+	const peeker = shown + `
+		class Peeker<'a> {
+			p: &'a {x: number},
+			constructor(&mut self, p: &'a {x: number}) { self.p = p },
+			peek(&self) -> &'a {x: number} { return self.p },
+			wrap(&self) -> Cell<&'a {x: number}> { return Cell(self.p) },
+			n(&self) -> number { return self.p.x },
+		}
+		val g = {x: 1}
+	`
 	const iface = "interface I { m(&self) -> number }\n"
 	const kept = "the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"
 	tests := map[string]struct {
@@ -89,6 +99,16 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 		},
 		"OneBorrowShownAndOneHidden": {
 			src:  shown + "declare fn take(t: Get<&{x: number}>) -> number\nfn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }",
+			want: []string{kept},
+		},
+		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
+		// of `sink` does not show it.
+		"AMethodThatReturnsTheBorrow": {
+			src:  peeker + "interface P { peek(&self) -> &{x: number}, n(&self) -> number }\nvar sink: P = Peeker(&g)\nfn f(p: &{x: number}) -> undefined { sink = Peeker(p) }",
+			want: []string{kept},
+		},
+		"AMethodThatReturnsTheBorrowInAClass": {
+			src:  peeker + "interface P { wrap(&self) -> Cell<&{x: number}>, n(&self) -> number }\nvar sink: P = Peeker(&g)\nfn f(p: &{x: number}) -> undefined { sink = Peeker(p) }",
 			want: []string{kept},
 		},
 		"AnOwnedTypeArgument": {
