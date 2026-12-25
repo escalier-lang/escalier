@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -279,17 +280,19 @@ fn f(q: &M) { val c: &K | string = q }`,
 			want: []string{"3:36-3:37: cannot constrain object <: K | string"},
 		},
 		{
-			// The argument _T receives grows with each step, so no two steps name the same type.
-			// It never reaches a field, and the underscore quiets the warning that says so.
+			// The argument T receives grows with each step, so no two steps are written alike. T
+			// never reaches a field, so every step still denotes the same type. Each alias also
+			// gets a warning that T has no effect, which the test leaves out.
 			name: "GrowingArgument",
-			src: `type W<_T> = {next: &W<{b: _T}>, x: number} | string
-type V<_T> = {next: &V<{c: _T}> | string, x: number}
+			src: `type W<T> = {next: &W<{b: T}>, x: number} | string
+type V<T> = {next: &V<{c: T}> | string, x: number}
 fn f(p: &W<number>) { val a: &V<number> | string = p }`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, errs := inferSource(t, tt.src)
+			errs = slices.DeleteFunc(errs, isWarning)
 			require.Equal(t, tt.want, messagesWithSpan(t, errs))
 		})
 	}
