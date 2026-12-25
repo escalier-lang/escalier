@@ -349,6 +349,18 @@ type FuncType struct {
 	// lifetime does not make the function a borrow, and a function value is still copied. Lt
 	// is free in the function type, unlike the lifetimes in LifetimeParams.
 	Lt Lifetime
+	// ElidedIn names the declaration that wrote this function type with no lifetime, when Lt is
+	// nil because an interface or a type alias left it out. It is nil for any other function
+	// type. Only diagnostics read it, so two types that differ only here are the same type.
+	ElidedIn *ElidedLifetime
+}
+
+// ElidedLifetime is a place in an interface or a type alias that writes a function type or a
+// method with no lifetime, which reads as 'static there.
+type ElidedLifetime struct {
+	Decl   string // the interface's or alias's name
+	Alias  bool   // whether Decl is a type alias, which can declare a lifetime parameter
+	Method string // the method's name, or "" for a `fn` type
 }
 
 // ThrowsOrNever returns the type a call to t may raise, resolving the nil shorthand to the

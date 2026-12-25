@@ -135,6 +135,9 @@ type checker struct {
 	// fnElision is the lifetime a function type written with no lifetime gets at the current
 	// position. elideFuncsAs sets it, and elidedFuncLifetime reads it.
 	fnElision funcElision
+	// elisionDecl is the interface or type alias whose body is being resolved, and nil outside
+	// one. elidedIn copies it onto each function type the body writes with no lifetime.
+	elisionDecl *soltype.ElidedLifetime
 	// retLts is the elision for a lifetime a signature's return type leaves out, set by
 	// resolveReturnAnn while the return type's own level resolves and nil elsewhere.
 	retLts *returnLifetimes
