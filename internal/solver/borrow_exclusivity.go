@@ -693,7 +693,7 @@ func (c *checker) checkLiteralElemBorrows(src ast.Expr, destT soltype.Type) bool
 		if destT == nil {
 			return c.checkLiteralElemBorrows(b.Arg, nil)
 		}
-		if len(borrowMembers(destT)) > 0 {
+		if mayBeBorrow(destT) {
 			return c.checkLiteralElemBorrows(b.Arg, peelBorrows(destT))
 		}
 		return false
