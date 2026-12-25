@@ -3568,14 +3568,12 @@ func TestFlowMatrixStaticReceiver(t *testing.T) {
 }
 */
 
-// DISABLED until #2290. The cell writes an element of an array it borrows as `&mut`, which today
-// is immutable. The cell reports its expected diagnostic beside that one.
-/*
+// TestFlowMatrixArrayElementMutAndOwnershipPass covers a store into an element of an array
+// borrowed as `&mut`, followed by a write through that element.
 func TestFlowMatrixArrayElementMutAndOwnershipPass(t *testing.T) {
 	runFlowMatrix(t, []flowCell{
 		// The destination is a slot the function can write, so the cell writes the moved value through
-		// it. Today the write to `arr[0].x` reports
-		// `cannot constrain immutable object <: mutable object`.
+		// it.
 		{
 			column: "MoveToMutableWhileImmutablyBorrowed",
 			site:   "ElementStore",
@@ -3592,7 +3590,6 @@ func TestFlowMatrixArrayElementMutAndOwnershipPass(t *testing.T) {
 		},
 	})
 }
-*/
 
 // TestFlowMatrixBindingMutability covers the cells whose source a `val mut` binding owns. T3
 // carries the binding's mutability through every owned layer, including an array's elements and a
