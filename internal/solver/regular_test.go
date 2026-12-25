@@ -75,7 +75,7 @@ func TestMuKnotForSettlesRegularAlias(t *testing.T) {
 			`,
 			want: "μX0.{a: X0}",
 			wantDiags: []string{
-				"2:15-2:16: no argument passed to type parameter T can appear in the type, so " +
+				"2:15-2:16: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Deep<number> and Deep<string> are the same type",
 			},
 		},
@@ -202,7 +202,7 @@ func TestMuKnotForSettlesRegularAlias(t *testing.T) {
 			`,
 			want: "",
 			wantDiags: []string{
-				"2:15-2:16: no argument passed to type parameter T can appear in the type, so " +
+				"2:15-2:16: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Bare<number> and Bare<string> are the same type",
 			},
 		},
@@ -216,7 +216,7 @@ func TestMuKnotForSettlesRegularAlias(t *testing.T) {
 			`,
 			want: "",
 			wantDiags: []string{
-				"3:18-3:19: no argument passed to type parameter T can appear in the type, so " +
+				"3:18-3:19: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Wrapped<number> and Wrapped<string> are the same type",
 			},
 		},

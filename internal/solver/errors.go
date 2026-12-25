@@ -2929,7 +2929,7 @@ func (e *StaticMemberNamesClassLifetimeError) Message() string {
 // forever, and `Deep<number>` and `Deep<string>` are both `{a: {a: …}}`.
 //
 // It is a warning for the same reason UnusedTypeParamError is. The program checks either
-// way, and a leading underscore quiets it.
+// way. A leading underscore on the parameter's name does not quiet it.
 //
 // Alias is the alias's qualified name and Params are its parameter names in declaration
 // order, both used to render the two instantiations the message names. Index is the
@@ -2946,8 +2946,8 @@ func (e *UnreachableTypeParamError) Span() ast.Span      { return e.Param.Span()
 func (e *UnreachableTypeParamError) Related() []ast.Span { return nil }
 func (e *UnreachableTypeParamError) IsWarning() bool     { return true }
 func (e *UnreachableTypeParamError) Message() string {
-	return "no argument passed to type parameter " + e.Params[e.Index] +
-		" can appear in the type, so " + e.instantiation("number") + " and " +
+	return "type parameter " + e.Params[e.Index] +
+		" has no effect, because it is only passed on to other type arguments; " + e.instantiation("number") + " and " +
 		e.instantiation("string") + " are the same type"
 }
 
