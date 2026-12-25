@@ -535,7 +535,7 @@ fn g() -> undefined { setX(seen.get("k")) }
 `,
 			values: map[string]string{"seen": "Map<string, &mut {x: 1}>"},
 			want: []string{
-				"6:28-6:41: cannot constrain mut object <: mut object | undefined",
+				"6:28-6:41: cannot constrain &mut {x: 1} <: &mut {x: number} | undefined",
 			},
 		},
 	}
