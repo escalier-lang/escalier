@@ -51,6 +51,17 @@ func hasHardError(errs []SolverError) bool {
 	return false
 }
 
+// onlyExpansionLimits reports whether errs holds a fatal error and every fatal error in it is an
+// ExpansionLimitError, meaning the constraint was cut off with no mismatch found.
+func onlyExpansionLimits(errs []SolverError) bool {
+	for _, e := range errs {
+		if _, isLimit := e.(*ExpansionLimitError); !isLimit && !isWarning(e) {
+			return false
+		}
+	}
+	return hasHardError(errs)
+}
+
 // CannotConstrainError fires when a non-variable sub/super pair fails to match:
 // prim/prim mismatch, lit/lit mismatch, lit/prim mismatch, and the generic
 // "no rule applies" fall-through at the end of constrain.

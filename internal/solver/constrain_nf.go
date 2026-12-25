@@ -204,6 +204,11 @@ func (c *Context) constrainImplied(
 	if target, ok := c.decideArrows(subCands, superCands, seen); ok {
 		return nfDecision{committed: []soltype.Type{target}}
 	}
+	// A pair cut off by the expansion budget is undecided rather than refuted, so its diagnostics
+	// take precedence over those of a pair that failed.
+	if i := slices.IndexFunc(trialErrs, onlyExpansionLimits); i >= 0 {
+		return nfDecision{errs: trialErrs[i]}
+	}
 	// The last pair's diagnostics are the ones a caller that reports the
 	// decomposition surfaces; the union-super rule replaces them with one
 	// union-level diagnostic instead.

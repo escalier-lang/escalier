@@ -284,15 +284,12 @@ func (c *Context) gatherRestParams(params []*soltype.FuncParam, inexact bool) so
 	return newUnion(nil, append(lengths, &soltype.TupleType{Elems: elems}))
 }
 
-// constraintKey keys both of seenPairs' records by pointer identity (Go's
-// interface == on pointer-backed soltype concretes). Sufficient for M1: cycles
-// in subtype-checking can only form via TypeVarTypes, and TypeVarType pointers
-// are stable throughout inference (extrude allocates fresh vars, but those are
-// stable thereafter; structural decomposition hands child pointers around
-// without copying). Structurally-equal-but-pointer-distinct duplicates produce
-// redundant cache entries, not infinite loops. M4's recursive types (aliases,
-// letrec) must preserve this property — see m1-implementation-plan §3.3
-// "Forward requirements for the named-ref node design".
+// constraintKey keys seenPairs' records by pointer identity (Go's interface == on pointer-backed
+// soltype concretes). A cycle closes only when a later lap asks a pair with the same two pointers.
+// Structural decomposition hands child pointers around without copying, so a cycle through a type
+// variable repeats its pointers. Expanding a generic alias builds a new body every time, so a
+// cycle through one does not. constraintOperandKey picks the pointer that stands for each operand
+// and makes those laps repeat. The normal-form layer also copies the types it compares.
 //
 // mutCtx is part of the key (PR 14): the same (sub, super) pair means something
 // different inside a mutable borrow's inner, where the object/tuple arms add the
@@ -305,9 +302,9 @@ type constraintKey struct {
 	mutCtx     bool
 }
 
-// seenPairs holds two records of already-visited constraints, threaded through a derivation's
-// recursion. A pair is skipped for two different reasons, and only one of them asserts that the
-// pair holds, so the two records are kept apart.
+// seenPairs records the already-visited constraints, threaded through a derivation's recursion. A
+// pair is skipped either because it is assumed or because its verdict is settled, so assumptions
+// and verdicts are kept apart.
 //
 //   - assumed holds every pair whose derivation is OPEN on the path from the top of the
 //     constraint down to here. Each entry also records the depth of the frame that opened it.
@@ -354,43 +351,92 @@ type constraintKey struct {
 //   - `A <: B` closed on itself, at its own depth rather than above it. Its derivation contains
 //     that goal's derivation, so re-running it anywhere reaches the same verdict. Promoted.
 //
-// A settled FAILURE joins decided alongside a settled success, so one mistake is reported once
-// rather than once per position that re-asks the pair. That makes a later ask of a failing pair
-// read as a success. The verdict survives that because the first ask's error propagates to the
-// top of the constraint. Three kinds of arm DISCARD a failure rather than propagating it: the
-// union-super and intersection-sub trials, constrainNominalWalk's superclass candidates, and every
-// probe. All of them hand the recursion a Clone, so no entry a discarded failure left behind is
-// ever read. An arm added later that swallows errors has to clone too.
+// A settled FAILURE is recorded alongside a settled success, so one mistake is reported once
+// rather than once per position that re-asks the pair. It is kept in failed, whose keys hold the
+// operands' own pointers, so a structurally equal operand written elsewhere still reports its own
+// error. Replaying a failure makes a later ask of a failing pair read as a success. The verdict
+// survives that because the first ask's error propagates to the top of the constraint. Three kinds
+// of arm DISCARD a failure rather than propagating it: the union-super and intersection-sub
+// trials, constrainNominalWalk's superclass candidates, and every probe. All of them hand the
+// recursion a Clone, so no entry a discarded failure left behind is ever read. An arm added later
+// that swallows errors has to clone too.
+//
+// reps maps the qualified rendering of a structural type to the types with that rendering that
+// stand for their structurally equal copies. See structuralRep.
 type seenPairs struct {
 	assumed map[constraintKey]int
 	decided set.Set[constraintKey]
+	failed  set.Set[constraintKey]
+	reps    map[string][]soltype.Type
 }
 
 func newSeenPairs() *seenPairs {
 	return &seenPairs{
 		assumed: map[constraintKey]int{},
 		decided: set.NewSet[constraintKey](),
+		failed:  set.NewSet[constraintKey](),
+		reps:    map[string][]soltype.Type{},
 	}
 }
 
 // Clone returns an independent copy for a caller about to run a constraint whose failure it will
-// discard. Both records are copied, for different reasons. The clone's assumptions have to
-// include the path the caller is already on, or the trial would re-derive a recursion the caller
-// had closed. The clone's verdicts have to be dropped when the trial ends, because a discarded
-// trial's bound mutations are rolled back with it.
+// discard. The assumptions and the verdicts are copied, for different reasons. The clone's
+// assumptions have to include the path the caller is already on, or the trial would re-derive a
+// recursion the caller had closed. The clone's verdicts have to be dropped when the trial ends,
+// because a discarded trial's bound mutations are rolled back with it. The clone shares reps,
+// which records no verdict.
 func (s *seenPairs) Clone() *seenPairs {
-	return &seenPairs{assumed: maps.Clone(s.assumed), decided: s.decided.Clone()}
+	return &seenPairs{
+		assumed: maps.Clone(s.assumed),
+		decided: s.decided.Clone(),
+		failed:  s.failed.Clone(),
+		reps:    s.reps,
+	}
 }
 
-// aliasKey returns the seen-set key operand for one side of a constraint: an AliasType's
-// interned canonical representative, or the type itself for every other kind. Canonicalizing
-// only the alias operands keeps the common path a cheap type assertion and confines the
-// interning cost to a reference that carries type arguments.
+// aliasKey returns an AliasType's interned canonical representative, and every other type
+// unchanged.
 func (c *Context) aliasKey(t soltype.Type) soltype.Type {
 	if at, ok := t.(*soltype.AliasType); ok {
 		return c.internAlias(at)
 	}
 	return t
+}
+
+// constraintOperandKey returns the pointer that stands for one side of a constraint in a
+// constraintKey:
+//
+//   - An AliasType is keyed by its interned canonical representative.
+//   - A structural type is keyed by its structuralRep while copyingUnfolds is positive, which
+//     is when a lap can compare a copy of a type an earlier lap compared.
+//   - Every other type is its own key.
+//
+// Rendering a type costs time proportional to its size, so the second case is confined to those
+// paths.
+func (c *Context) constraintOperandKey(t soltype.Type, seen *seenPairs) soltype.Type {
+	switch t.(type) {
+	case *soltype.UnionType, *soltype.IntersectionType, *soltype.ObjectType, *soltype.TupleType, *soltype.FuncType:
+		if c.copyingUnfolds > 0 {
+			return c.structuralRep(t, seen)
+		}
+	}
+	return c.aliasKey(t)
+}
+
+// structuralRep returns the first type structurally equal to t that this derivation asked for,
+// recording t when it is the first. Arguments passed to phantom parameters are ignored, as
+// internAlias ignores them. The rendering only selects candidates and equalType decides, so two
+// distinct types that render alike keep separate representatives.
+func (c *Context) structuralRep(t soltype.Type, seen *seenPairs) soltype.Type {
+	erased := c.erasePhantomArgs(t)
+	rendered := soltype.PrintQualified(erased)
+	for _, rep := range seen.reps[rendered] {
+		if equalType(rep, erased) {
+			return rep
+		}
+	}
+	seen.reps[rendered] = append(seen.reps[rendered], erased)
+	return erased
 }
 
 // extrudeKey keys extrude's per-extrusion cache by both the origin variable's
@@ -1004,12 +1050,37 @@ func (c *Context) keysObject(t soltype.Type) (*soltype.ObjectType, bool) {
 // deliberately long chain is a few dozen.
 const maxUnwrapDepth = 200
 
+// maxUnwrapCutoffs caps how many times one derivation may reach maxUnwrapDepth before
+// refuseUnwrap stops unfolding recursive aliases. maxUnwrapDepth bounds a single path, and a
+// comparison that branches at every lap has exponentially many paths of that length. A mutable
+// view branches that way, since it checks each field in both directions. So does a union, whose
+// members are trialled one by one.
+const maxUnwrapCutoffs = 10
+
+// refuseUnwrap reports whether constrain must stop with an ExpansionLimitError rather than
+// evaluate the type operator t. It refuses in two cases:
+//
+//   - The path has already evaluated maxUnwrapDepth operators.
+//   - The derivation has been cut off maxUnwrapCutoffs times, and t is an alias the path is
+//     already unfolding. An alias the path is not inside still unfolds.
+func (c *Context) refuseUnwrap(t soltype.Type) bool {
+	if c.unwrapDepth >= maxUnwrapDepth {
+		c.unwrapCutoffs++
+		return true
+	}
+	ref, isAlias := t.(*soltype.AliasType)
+	return isAlias && c.unwrapCutoffs >= maxUnwrapCutoffs && c.unfoldingAliases[ref.Name] > 0
+}
+
 // constrainUnwrapped recurses on a constraint after evalTypeOperator replaced one side with the
 // type its outermost operator stands for, counting the step against the caller's unwrap budget. The
 // count is restored when the call returns, so it measures the current path rather than the run.
-// A caller checks the budget itself before calling, while it still holds the pair a budget error
-// should name.
+// A caller asks refuseUnwrap before calling, while it still holds the pair a budget error should
+// name. The outermost unwrap starts a new count of cutoffs.
 func (c *Context) constrainUnwrapped(sub, super soltype.Type, seen *seenPairs, mutCtx bool) []SolverError {
+	if c.unwrapDepth == 0 {
+		c.unwrapCutoffs = 0
+	}
 	c.unwrapDepth++
 	errs := c.constrain(sub, super, seen, mutCtx)
 	c.unwrapDepth--
@@ -1032,6 +1103,9 @@ func (c *Context) pushUnfoldingAlias(ref *soltype.AliasType) {
 	if c.unfoldingAliases == nil {
 		c.unfoldingAliases = map[string]int{}
 	}
+	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
+		c.copyingUnfolds++
+	}
 	c.unfoldingAliases[ref.Name]++
 }
 
@@ -1041,6 +1115,15 @@ func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
 	if c.unfoldingAliases[ref.Name]--; c.unfoldingAliases[ref.Name] == 0 {
 		delete(c.unfoldingAliases, ref.Name)
 	}
+	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
+		c.copyingUnfolds--
+	}
+}
+
+// isGenericRef reports whether ref carries type or lifetime arguments, which is when expanding it
+// builds a new body rather than returning the stored one.
+func isGenericRef(ref *soltype.AliasType) bool {
+	return len(ref.TypeArgs) > 0 || len(ref.LifetimeArgs) > 0
 }
 
 // constrain asserts sub <: super. mutCtx (PR 14) is the deep-mut context flag: true
@@ -1048,7 +1131,7 @@ func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
 // field as invariant rather than covariant. The RefType arm sets it from the target
 // borrow's mutability, the object/tuple arms propagate it, and the function and
 // promise arms reset it since each carries its own annotation context.
-func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx bool) []SolverError {
+func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx bool) (result []SolverError) {
 	// A `Self` is resolved at the receiver's class by every path that reads a class member, so
 	// one reaching here belongs to a member no receiver was known for. Read it as the class it
 	// was declared in, which is what `Self` means until a receiver settles it. Falling through
@@ -1059,8 +1142,9 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	// arguments rather than on its raw pointer, so two structurally-equal instances of a
 	// generic recursive alias close the cycle. expandAlias substitutes arguments into a fresh
 	// node each unfold, so a raw pointer key would see a new List<number> every lap and
-	// diverge. Every other operand is its own key.
-	key := constraintKey{c.aliasKey(sub), c.aliasKey(super), mutCtx}
+	// diverge. A structural type inside a recursive unfolding is copied every lap too, so it
+	// keys on its structure. See constraintOperandKey.
+	key := constraintKey{c.constraintOperandKey(sub, seen), c.constraintOperandKey(super, seen), mutCtx}
 	// Two references to one alias instantiation denote one type, and subtyping is reflexive, so the
 	// constraint holds with no expansion at all. This is the rule that decides a comparison between
 	// recursive aliases with no finite normal form. Each lap of `type Deep<T> = {a: Deep<{b: T}>}`
@@ -1074,8 +1158,12 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	if _, subIsAlias := sub.(*soltype.AliasType); subIsAlias && key.sub == key.super {
 		return nil
 	}
+	// failedKey records this pair if it fails. Two literals in one source can be structurally equal,
+	// as the two `[1]` in `{a: [1], b: [1]}` are. Each one that fails is reported at its own span,
+	// so a failure is keyed on the operands themselves rather than on their structure.
+	failedKey := constraintKey{c.aliasKey(sub), c.aliasKey(super), mutCtx}
 	// An earlier derivation already settled this pair outright, so replay that verdict.
-	if seen.decided.Contains(key) {
+	if seen.decided.Contains(key) || seen.failed.Contains(failedKey) {
 		return nil
 	}
 	// The pair's own derivation is open further up this path. Closing on the assumption that it
@@ -1100,7 +1188,11 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		// what was open around it. A close on a shallower goal leaves the verdict conditional,
 		// and the pair is promoted to neither record.
 		if c.shallowestAssumed >= depth {
-			seen.decided.Add(key)
+			if hasHardError(result) {
+				seen.failed.Add(failedKey)
+			} else {
+				seen.decided.Add(key)
+			}
 		}
 		// A frame deeper than the root shares its numbering with the frames above it, so what it
 		// closed on folds into theirs. A frame at depth 0 was handed a fresh seenPairs instead,
@@ -1240,7 +1332,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			if len(reduceErrs) > 0 {
 				return reduceErrs
 			}
-			if c.unwrapDepth >= maxUnwrapDepth {
+			if c.refuseUnwrap(sub) {
 				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 			}
 			if ref, isAlias := sub.(*soltype.AliasType); isAlias {
@@ -1255,7 +1347,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			if len(reduceErrs) > 0 {
 				return reduceErrs
 			}
-			if c.unwrapDepth >= maxUnwrapDepth {
+			if c.refuseUnwrap(super) {
 				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 			}
 			if ref, isAlias := super.(*soltype.AliasType); isAlias {
@@ -1319,7 +1411,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 	case *soltype.IndexType, *soltype.KeyofType:
 		if _, superIsVar := super.(*soltype.TypeVarType); !superIsVar && !c.containsResidualOp(super) {
 			if bound, ok := c.residualUpperBound(sub, seen); ok {
-				if c.unwrapDepth >= maxUnwrapDepth {
+				if c.refuseUnwrap(sub) {
 					return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 				}
 				return c.constrainUnwrapped(bound, super, seen, mutCtx)
@@ -1427,6 +1519,11 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				if !hasHardError(c.trialUnderProbeSeen(sk.Upper, super, seen.Clone())) {
 					return c.constrain(sk.Upper, super, seen, mutCtx)
 				}
+			}
+			// A trial that was cut off by the expansion budget found no mismatch, so report the
+			// cutoff rather than claim that no member fits.
+			if onlyExpansionLimits(decision.errs) {
+				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 			}
 			// No candidate holds, the var members included, and the decomposition's own
 			// diagnostics are dropped for one that names the union the user wrote. Promote
