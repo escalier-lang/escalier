@@ -169,6 +169,12 @@ type Context struct {
 	// describes the current path rather than the whole run.
 	unfoldingAliases map[string]int
 
+	// copyingUnfolds counts the unfoldings on the current path after which a comparison can meet
+	// a new copy of a type it met before. Unfolding a generic reference is one, since it builds a
+	// new body. Unfolding an alias the path is already inside is another, since the normal-form
+	// layer may have copied the body in between. constraintOperandKey reads the count.
+	copyingUnfolds int
+
 	// knotting is true while a level of some alias's unfolding is being walked for the regular-tree
 	// check. That walk reduces the level's residual operators, and a reduction can re-enter
 	// constrain, which would ask for a knot again and start a second walk inside the first. The flag
@@ -208,6 +214,10 @@ type Context struct {
 	// increments it around each recursive call it makes on an evaluated operator and restores it
 	// when that call returns, so the value always names the current path rather than the whole run.
 	unwrapDepth int
+
+	// unwrapCutoffs counts the paths cut off at maxUnwrapDepth since the outermost unwrap began.
+	// refuseUnwrap reads it to stop a comparison that branches at every lap.
+	unwrapCutoffs int
 
 	// shallowestAssumed is the depth of the shallowest goal that the running constraint derivation
 	// has closed a coinductive assumption on. It holds math.MaxInt when the derivation has closed

@@ -549,3 +549,129 @@ func TestConstrainRecursiveSeenSetCloses(t *testing.T) {
 	require.Empty(t, Messages(c.constrain(left, right, newSeenPairs(), false)))
 	require.Equal(t, 0, c.unwrapDepth, "the unwrap budget must unwind to zero")
 }
+
+// TestConstrainRecursiveAliasThroughUnion covers comparisons between recursive aliases whose
+// recursive reference sits in a union. The rows with no error, and the rows with only a type
+// mismatch, close on a repeated pair. The rows naming the expansion limit have no pair that
+// repeats, and they assert that the comparison stops even though it branches at every lap.
+func TestConstrainRecursiveAliasThroughUnion(t *testing.T) {
+	const cutOff = " reached the limit of 200 type-operator expansions and was cut off; either the " +
+		"two sides recurse without ever repeating a pair the check can close on, or their alias " +
+		"chains run deeper than the limit unfolds"
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "two instances of one alias with different arguments",
+			src: `
+				type L<T> = {v: T, next: L<T> | null}
+				declare val s: L<number>
+				val r: L<string> = s
+			`,
+			want: []string{"cannot constrain number <: string"},
+		},
+		{
+			name: "two aliases with the same members",
+			src: `
+				type L1<T> = {v: T, next: L1<T> | null}
+				type L2<T> = {v: T, next: L2<T> | null}
+				declare val s: L1<number>
+				val r: L2<number> = s
+			`,
+		},
+		{
+			name: "a union in the target only",
+			src: `
+				type S<T> = {tag: "a", v: T, next: S<T>}
+				type A<T> = {tag: "a", v: T, next: A<T> | B}
+				type B = {tag: "b"}
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+		},
+		{
+			name: "two recursive references with different arguments",
+			src: `
+				type T1<T> = {v: T, l: T1<T> | null, r: T1<T> | null}
+				type T2<T> = {v: T, l: T2<T> | null, r: T2<T> | null}
+				declare val s: T1<number>
+				val r: T2<string> = s
+			`,
+			want: []string{"cannot constrain number <: string"},
+		},
+		{
+			name: "a tuple alias",
+			src: `
+				type L1<T> = [T, L1<T> | null]
+				type L2<T> = [T, L2<T> | null]
+				declare val s: L1<number>
+				val r: L2<number> = s
+			`,
+		},
+		{
+			name: "a function alias",
+			src: `
+				type F<T> = fn (x: T) -> F<T> | null
+				type G<T> = fn (x: T) -> G<T> | null
+				declare val s: F<number>
+				val r: G<number> = s
+			`,
+		},
+		{
+			name: "non-generic aliases that recurse through an object inside the union",
+			src: `
+				type L = {v: number, next: {q: L | null} | null}
+				type M = {v: number, next: {q: M | null} | null}
+				declare val s: L
+				val r: M = s
+			`,
+		},
+		{
+			name: "an argument that grows at each step",
+			src: `
+				type S<T> = {tag: "a", v: T, next: S<{v: T}>}
+				type A<T> = {tag: "a", v: T, next: A<{v: T}> | B}
+				type B = {tag: "b"}
+				declare val s: S<number>
+				val r: A<number> | B = s
+			`,
+			want: []string{"comparing object with A<number> | B" + cutOff},
+		},
+		{
+			name: "a growing argument with a mismatch",
+			src: `
+				type S<T> = {tag: "a", v: T, next: S<{v: T}>}
+				type A<T> = {tag: "a", v: T, next: A<{v: T}> | B}
+				type B = {tag: "b"}
+				declare val s: S<number>
+				val r: A<string> | B = s
+			`,
+			want: []string{"cannot constrain object <: A<string> | B"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			if tt.want == nil {
+				require.Empty(t, Messages(errs))
+				return
+			}
+			require.Equal(t, tt.want, Messages(errs))
+		})
+	}
+}
+
+// TestConstrainGenericAliasReportsEachEqualLiteral asserts that two structurally equal literals
+// that fail against one generic alias are each reported at their own span.
+func TestConstrainGenericAliasReportsEachEqualLiteral(t *testing.T) {
+	_, _, errs := inferSource(t, `
+		type P<T> = {a: T, b: T}
+		val r: P<[number, number]> = {a: [1], b: [1]}
+	`)
+	require.Equal(t, []string{
+		"3:36-3:39: cannot constrain tuple of length 1 <: tuple of length 2",
+		"3:44-3:47: cannot constrain tuple of length 1 <: tuple of length 2",
+	}, messagesWithSpan(t, errs))
+}
