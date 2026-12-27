@@ -2055,7 +2055,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// The projected body has no trace of what the instance's fields borrow, so a
 			// `C<'a>` stored as an interface would lose its 'a. This reads the bounds that
 			// comparing the members recorded, so it runs after them.
-			c.boundHiddenLifetimes(sub, body, sup)
+			c.boundHiddenLifetimes(sub, sup)
 			return errs
 		}
 		// A ClassType against any other concrete falls through to the var arms below.
@@ -3337,37 +3337,24 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 // lifetime.
 //
 // The borrows are the ones ct's lifetime and type arguments write. A type argument that is still
-// a type variable contributes what its lower bounds hold. body is ct's projected members.
+// a type variable contributes what its lower bounds hold.
 //
-// Call this after constraining body into target, which records those bounds.
-func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
+// Call this after constraining ct's projected members into target, which records those bounds.
+func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, target *soltype.ObjectType) {
 	held := newHeldLifetimeCollector()
 	ct.Accept(held, soltype.Positive)
 	if len(held.lts) == 0 {
 		return
 	}
 	exposed := newHeldLifetimeCollector()
-	// passed gathers what body's methods return where target returns a class whose type
-	// arguments can carry a borrow.
-	passed := newHeldLifetimeCollector()
 	var slots []soltype.Lifetime
 	for _, elem := range target.Elems {
 		method, isMethod := elem.(*soltype.MethodElem)
 		if !isMethod {
 			continue
 		}
-		member, _ := body.ReadMember(method.Name)
-		filler, _ := member.(*soltype.MethodElem)
 		for _, sig := range method.Signatures {
 			sig.Ret.Accept(exposed, soltype.Positive)
-			// Comparing two instances of a class records nothing for a parameter only its
-			// `&mut self` methods use, as `Iterator<T>` uses T. The borrow is then read from
-			// the type arguments themselves.
-			if filler != nil && classArgsCarryBorrow(sig.Ret) {
-				for _, fill := range filler.Signatures {
-					fill.Ret.Accept(passed, soltype.Positive)
-				}
-			}
 			if sig.Lt == nil {
 				slots = append(slots, soltype.Static)
 			} else {
@@ -3375,38 +3362,15 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 			}
 		}
 	}
-	exposedLts, passedLts := set.FromSlice(exposed.lts), set.FromSlice(passed.lts)
+	exposedLts := set.FromSlice(exposed.lts)
 	for _, lt := range held.lts {
-		if passedLts.Contains(lt) || outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
+		if outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
 			continue
 		}
 		for _, slot := range slots {
 			c.constrainLt(lt, slot)
 		}
 	}
-}
-
-// classArgsCarryBorrow reports whether t is a class instance with a type argument that writes a
-// lifetime variable other than a DeclOwned one, or is a type variable, which can stand for a
-// borrow.
-func classArgsCarryBorrow(t soltype.Type) bool {
-	ct, isClass := t.(*soltype.ClassType)
-	if !isClass {
-		return false
-	}
-	for _, arg := range ct.TypeArgs {
-		if _, isVar := arg.(*soltype.TypeVarType); isVar {
-			return true
-		}
-		col := newHeldLifetimeCollector()
-		arg.Accept(col, soltype.Positive)
-		for _, lt := range col.lts {
-			if lv, isVar := lt.(*soltype.LifetimeVar); isVar && !lv.DeclOwned {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // outlivesAny reports whether lt is a variable in lts or has one among its upper bounds,
