@@ -1673,10 +1673,10 @@ l.`,
 		},
 		{
 			name:     "GetterKeepsTypeInUnionOnMutReceiver",
-			src:      "declare val mut obj: ({get bar(self) -> boolean, set bar(mut self, value: boolean) -> undefined} | {bar: boolean})\nobj.",
+			src:      "declare val mut obj: ({get bar(self) -> boolean, set bar(mut self, value: boolean) -> undefined} | {bar: boolean, baz: number})\nobj.",
 			line:     2,
 			col:      5,
-			expected: []string{"bar: (property) bar: boolean"},
+			expected: []string{"bar: (property) bar: boolean", "baz: (property) baz: number | undefined"},
 		},
 		{
 			name: "GenericClassAtDeclaredArgument",

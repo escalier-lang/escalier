@@ -1113,6 +1113,7 @@ func TestPrintBorrowTypeAnnotations(t *testing.T) {
 		{"borrow lifetime mut", "&'a mut Point", "&'a mut Point"},
 		{"function with a lifetime", "'a fn () -> undefined", "'a fn () -> undefined"},
 		{"function with a static lifetime", "'static fn (x: number) -> number", "'static fn (x: number) -> number"},
+		{"optional method with a lifetime", "{'static m?(&self) -> number}", "{\n    'static m?(&self) -> number\n}"},
 		{"function with a lifetime in a union", "('static fn () -> undefined) | null", "('static fn () -> undefined) | null"},
 		// A borrow of a function type reaches as far right as the function type, so a union
 		// member keeps its parens.
