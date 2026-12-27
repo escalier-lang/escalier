@@ -373,6 +373,8 @@ func (c *Context) fork() *Context {
 	f.aliases = maps.Clone(c.aliases)
 	f.aliasInterns = maps.Clone(c.aliasInterns)
 	f.uniformKnots = maps.Clone(c.uniformKnots)
+	f.growingAliases = maps.Clone(c.growingAliases)
+	f.argPlaceholders = slices.Clip(c.argPlaceholders)
 	f.unfoldingAliases = maps.Clone(c.unfoldingAliases)
 	f.buildingAliases = maps.Clone(c.buildingAliases)
 	f.borrowedReads = clipValues(c.borrowedReads)

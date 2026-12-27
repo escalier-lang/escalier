@@ -1824,6 +1824,9 @@ func equalTypeWith(a, b soltype.Type, ctx *alphaCtx) bool {
 	case *soltype.TypeVarType:
 		b, ok := b.(*soltype.TypeVarType)
 		return ok && ctx.sameTypeVar(a, b)
+	case *soltype.SkolemType:
+		// Pointer identity rather than ID, since displaySkolem leaves every ID at zero.
+		return a == b
 	case *soltype.PrimType:
 		b, ok := b.(*soltype.PrimType)
 		return ok && a.Prim == b.Prim

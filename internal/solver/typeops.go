@@ -405,7 +405,13 @@ func (e *typeEvaluator) reduceCondInfer(t *soltype.CondType, check, extends solt
 		vars[i] = e.ctx.freshVar(0)
 		holes[id] = vars[i]
 	}
-	captured, ok := e.ctx.trialCaptures(skeleton, substituteInfer(extends, holes), vars, e.seen.Clone())
+	// Generalizing is switched off for the reason condExtends gives. It would also replace an
+	// argument the pattern is about to capture.
+	var captured []soltype.Type
+	var ok bool
+	e.ctx.withoutGeneralizing(func() {
+		captured, ok = e.ctx.trialCaptures(skeleton, substituteInfer(extends, holes), vars, e.seen.Clone())
+	})
 	if !ok {
 		return e.reduceBranch(t.Else)
 	}
@@ -499,7 +505,13 @@ func (f *inferFinder) ExitType(t soltype.Type, pol soltype.Polarity) soltype.Typ
 // through the same seen-set the caller built up, while the clone keeps the probe's own keys out of
 // the caller's set. An empty result means the subtype check held, selecting the Then branch.
 func (c *Context) condExtends(check, extends soltype.Type, seen *seenPairs) bool {
-	return !hasHardError(withoutFuncLifetimeErrs(c.trialUnderProbeSeen(check, extends, seen.Clone())))
+	// A failed check selects the Else branch, so it has to mean that the check does not hold. A
+	// generalized comparison can fail when the types as written pass, so it is switched off here.
+	var holds bool
+	c.withoutGeneralizing(func() {
+		holds = !hasHardError(withoutFuncLifetimeErrs(c.trialUnderProbeSeen(check, extends, seen.Clone())))
+	})
+	return holds
 }
 
 // withoutFuncLifetimeErrs returns errs without any FuncKeptForStaticError. A function's lifetime

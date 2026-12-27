@@ -1040,11 +1040,16 @@ func (c *Context) keysObject(t soltype.Type) (*soltype.ObjectType, bool) {
 }
 
 // maxUnwrapDepth caps how many type operators constrain may evaluate along one constraint path.
-// Almost every unwrap chain is a handful of steps and settles on its own. Three rules already close
-// the recursive ones: the reflexive shortcut settles a comparison between the same alias
-// instantiation, erasing the arguments of phantom parameters brings two instantiations that denote
-// one type under that shortcut, and the seen-set settles a comparison whose pairs repeat, which is
-// every regular recursive alias. What is left is a comparison between two instantiations of a
+// Almost every unwrap chain is a handful of steps and settles on its own. Four rules already close
+// the recursive ones:
+//
+//   - The reflexive shortcut settles a comparison between the same alias instantiation.
+//   - Erasing the arguments of phantom parameters brings two instantiations that denote one type
+//     under that shortcut.
+//   - The seen-set settles a comparison whose pairs repeat, which is every regular recursive alias.
+//   - provesForEveryArgument settles a comparison that holds whatever the alias arguments are.
+//
+// What is left is a comparison between two instantiations of a
 // productive but non-regular alias whose parameter does reach the type it denotes,
 // `Nest<number> <: Nest<string>` for `type Nest<T> = {here: T, deeper: Nest<{b: T}>}`. That one
 // reaches a pair no earlier lap reached on every lap, so nothing closes it and the walk has no
@@ -1122,6 +1127,9 @@ func (c *Context) pushUnfoldingAlias(ref *soltype.AliasType) {
 	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
 		c.copyingUnfolds++
 	}
+	if c.isGrowingAlias(ref.Name) {
+		c.growingUnfolds++
+	}
 	c.unfoldingAliases[ref.Name]++
 }
 
@@ -1133,6 +1141,9 @@ func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
 	}
 	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
 		c.copyingUnfolds--
+	}
+	if c.isGrowingAlias(ref.Name) {
+		c.growingUnfolds--
 	}
 }
 
@@ -1329,6 +1340,24 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		if superVar.Rigid != nil && superVar.Rigid.FromBelow && len(typeVarsIn(sub)) == 0 {
 			return c.constrain(sub, c.rigidSkolem(superVar), seen, mutCtx)
 		}
+	}
+
+	// Two recursive aliases whose arguments grow never repeat a pair, so unfolding them here would run
+	// to the unwrap budget. Inside a proof, every such goal is restated about placeholders, which is
+	// what makes it repeat. One that cannot be restated would keep growing, so the proof ends there.
+	// The caller discards that error and compares the types as written. See growing.go.
+	if c.generalizing {
+		if c.comparesGrowingAliases(sub, super) {
+			goalSub, goalSuper, ok := c.generalizeGoal(sub, super, seen)
+			if !ok {
+				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
+			}
+			if goalSub != sub || goalSuper != super {
+				return c.constrain(goalSub, goalSuper, seen, mutCtx)
+			}
+		}
+	} else if c.provesForEveryArgument(sub, super, mutCtx) {
+		return nil
 	}
 
 	// An alias, a `typeof` query, a `keyof`, an indexed access `T[K]`, and a conditional are
