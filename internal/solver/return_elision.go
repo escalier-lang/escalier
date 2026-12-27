@@ -18,7 +18,7 @@ type returnLifetimes struct {
 	// type parameters' bounds hold at the signature's own level.
 	inputs []soltype.Lifetime
 	// boundsOnly is true when every one of the inputs comes from the bound of a type parameter.
-	// A returned borrow then keeps a fresh lifetime that its uses decide.
+	// A returned borrow then takes a fresh lifetime tied to them.
 	boundsOnly bool
 	// borrow is the lifetime a returned borrow written with no lifetime takes: the borrowed
 	// receiver's lifetime, or else the one input lifetime. It is nil when neither picks one.
@@ -110,8 +110,9 @@ func newReturnLifetimes(
 		}
 	}
 	// A returned function may hold what a type parameter's bound allows, as the result of
-	// `fn f<T: fn () -> number>(x: T) -> fn () -> number` does. A returned borrow never takes a
-	// bound's lifetime, so the bounds are added only once borrow is settled.
+	// `fn f<T: fn () -> number>(x: T) -> fn () -> number` does. A returned borrow takes the
+	// receiver's or a parameter's lifetime over a bound's, so the bounds are added only once
+	// borrow is settled.
 	collectBounds := func() {
 		for _, tp := range typeParams {
 			if tp.UpperBound != nil {
@@ -165,8 +166,8 @@ func (c *checker) lifetimeNamesInScope() set.Set[string] {
 }
 
 // returnBorrowLifetime returns the lifetime a borrow written with no lifetime takes at the
-// return type's own level. It is a fresh lifetime when every input lifetime comes from the bound
-// of a type parameter. Under a throws clause's elision it is a fresh lifetime tied to every
+// return type's own level. It is a fresh lifetime tied to every input when all of them come from
+// the bounds of type parameters. Under a throws clause's elision it is a fresh lifetime tied to every
 // input. Otherwise, when elision picks none, it reports AmbiguousReturnLifetimeError
 // against ann once and returns a fresh lifetime at lvl.
 func (c *checker) returnBorrowLifetime(ann ast.Node, lvl int) soltype.Lifetime {
@@ -175,7 +176,11 @@ func (c *checker) returnBorrowLifetime(ann ast.Node, lvl int) soltype.Lifetime {
 		return r.borrow
 	}
 	if r.boundsOnly {
-		return c.ctx.freshLifetime(lvl)
+		// The result may borrow what an argument holds, as `x.p` does in
+		// `fn f<T: J>(x: T) -> &{x: number} { return x.p }`.
+		lt := c.ctx.freshLifetime(lvl)
+		c.tieToInputs(lt)
+		return lt
 	}
 	if !r.reported {
 		r.reported = true

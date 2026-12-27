@@ -202,6 +202,19 @@ func TestALeftOutDeclLifetimeKeepsTheArgumentBorrowed(t *testing.T) {
 			`,
 			want: []string{"12:6-12:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
+		"ABorrowReturnedFromATypeParametersBound": {
+			src: `
+				interface J { p: &{x: number} }
+				declare fn read<T: J>(x: T) -> &{x: number}
+				fn f() -> number {
+					val mut o = {x: 1}
+					val r = read({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"7:6-7:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -237,11 +250,31 @@ func TestALeftOutBorrowIsStaticUnderSeveralLifetimes(t *testing.T) {
 
 // A return type may hold what a type parameter's bound allows.
 func TestInferAReturnTiedToATypeParametersBound(t *testing.T) {
-	values, _, errs := inferSource(t, `
-		fn f<T: fn () -> number>(x: T) -> fn () -> number { return x }
-	`)
-	require.Empty(t, messagesWithSpan(t, errs))
-	require.Equal(t, "fn <T: fn () -> number>(x: T) -> fn () -> number", values["f"])
+	tests := map[string]struct {
+		src  string
+		want string
+	}{
+		"AFunction": {
+			src: `
+				fn f<T: fn () -> number>(x: T) -> fn () -> number { return x }
+			`,
+			want: "fn <T: fn () -> number>(x: T) -> fn () -> number",
+		},
+		"ABorrow": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T) -> &{x: number} { return x.p }
+			`,
+			want: "fn <T: J<'a>, 'a>(x: T) -> &{x: number}",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			values, _, errs := inferSource(t, tt.src)
+			require.Empty(t, messagesWithSpan(t, errs))
+			require.Equal(t, tt.want, values["f"])
+		})
+	}
 }
 
 // A function type in a conditional type's pattern or in a bound matches one with any lifetime.
