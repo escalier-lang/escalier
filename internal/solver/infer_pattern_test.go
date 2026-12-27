@@ -633,7 +633,7 @@ func TestInferRestPatternGroundsScrutinee(t *testing.T) {
 					val {x, ...rest} = p
 					return rest
 				}`,
-			want: "fn (p: {x: number, m(a: number) -> string}) -> {m(a: number) -> string}",
+			want: "fn <'a>(p: {x: number, 'a m(a: number) -> string}) -> {'a m(a: number) -> string}",
 		},
 	}
 	for _, tt := range tests {

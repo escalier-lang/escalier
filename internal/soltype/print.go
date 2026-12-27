@@ -1478,7 +1478,7 @@ func (p *namedPrinter) printObjElem(e ObjTypeElem) string {
 		}
 		arms := make([]string, len(e.Signatures))
 		for i, sig := range e.Signatures {
-			arms[i] = p.printObjectKey(e.Name) + opt + p.printFuncTail(sig)
+			arms[i] = p.funcLifetimePrefix(sig) + p.printObjectKey(e.Name) + opt + p.printFuncTail(sig)
 		}
 		return strings.Join(arms, "; ")
 	case *GetterElem:
