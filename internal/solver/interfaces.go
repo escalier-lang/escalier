@@ -125,9 +125,10 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 // subtyping relation. A member the body declares under a name `extends` also
 // supplied replaces it.
 func (c *checker) inferInterfaceBody(sh *interfaceShell) {
+	defer markDeclOwnedLifetimes(sh.def)
+
 	// An interface describes values that may live for the whole program, so a function type
 	// written with no lifetime in a property's type holds no borrow.
-	defer markDeclOwnedLifetimes(sh.def)
 	defer c.elideFuncsAs(elideStatic)()
 	defer c.enterElisionDecl(sh.decls[0].Name.Name, false)()
 	prevNS := c.classNamespace

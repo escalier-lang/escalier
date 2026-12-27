@@ -242,9 +242,10 @@ func (c *checker) resolveLifetimeParams(lvl int, ltParams []*ast.LifetimeParam) 
 // symbolic in the stored body, and expandAlias substitutes an instance's arguments for them
 // at subtyping time.
 func (c *checker) inferAliasBody(sh *aliasShell) {
+	defer markDeclOwnedLifetimes(sh.def)
+
 	// An alias names a type for every place that writes it, so a function type written with
 	// no lifetime in its body holds no borrow, as it does in a module-level binding.
-	defer markDeclOwnedLifetimes(sh.def)
 	defer c.elideFuncsAs(elideStatic)()
 	defer c.enterElisionDecl(sh.decl.Name.Name, true)()
 	prevNS := c.classNamespace
@@ -286,9 +287,6 @@ func (c *checker) inferAliasBody(sh *aliasShell) {
 // markDeclOwnedLifetimes sets DeclOwned on each lifetime def's body writes other than def's own
 // lifetime parameters. def.Body must be resolved.
 func markDeclOwnedLifetimes(def *AliasDef) {
-	if def.Body == nil {
-		return
-	}
 	written := &lifetimeCollector{out: set.NewSet[*soltype.LifetimeVar]()}
 	def.Body.Accept(written, soltype.Positive)
 	for _, lp := range def.LifetimeParams {
