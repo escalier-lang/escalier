@@ -50,7 +50,7 @@ type LifetimeVar struct {
 
 	// DeclOwned marks a lifetime the body of an interface or a type alias writes and its
 	// parameters do not name, as the elided one in `interface I { get(&self) -> &{x: number} }`.
-	// Every reference to I shares it, so the type of a value stored as an I does not show it.
+	// Every reference to I shares it, so the type of a value stored as an I does not expose it.
 	DeclOwned bool
 }
 

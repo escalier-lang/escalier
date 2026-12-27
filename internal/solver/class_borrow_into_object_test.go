@@ -23,7 +23,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			m(&self) -> number { return 1 },
 		}
 	`
-	const shown = `
+	const exposed = `
 		interface Get<T> { get(&self) -> T }
 		class Cell<T> {
 			v: T,
@@ -40,7 +40,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			get(&self) -> T { return self.v },
 		}
 	`
-	const peeker = shown + `
+	const peeker = exposed + `
 		class Peeker<'a> {
 			p: &'a {x: number},
 			constructor(&mut self, p: &'a {x: number}) { self.p = p },
@@ -110,28 +110,28 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			`,
 			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
-		// The interface's type argument shows the borrow, so the call does not hide it.
-		"ABorrowTheInterfaceShows": {
-			src: shown + `
+		// The interface's type argument exposes the borrow, so the call does not hide it.
+		"ABorrowTheInterfaceExposes": {
+			src: exposed + `
 				declare fn take(t: Get<&{x: number}>) -> number
 				fn f(p: &{x: number}) -> number { return take(Cell(p)) }
 			`,
 		},
-		"ABorrowAGenericCalleeShows": {
-			src: shown + `
+		"ABorrowAGenericCalleeExposes": {
+			src: exposed + `
 				declare fn take<T>(t: Get<T>) -> number
 				fn f(p: &{x: number}) -> number { return take(Cell(p)) }
 			`,
 		},
-		"OneBorrowShownAndOneHidden": {
-			src: shown + `
+		"OneBorrowExposedAndOneHidden": {
+			src: exposed + `
 				declare fn take(t: Get<&{x: number}>) -> number
 				fn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }
 			`,
 			want: []string{"19:13-19:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
-		// of `sink` does not show it.
+		// of `sink` does not expose it.
 		"AMethodThatReturnsTheBorrow": {
 			src: peeker + `
 				interface P { peek(&self) -> &{x: number}, n(&self) -> number }

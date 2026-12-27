@@ -3295,19 +3295,22 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
 }
 
-// boundHiddenLifetimes requires each borrow an instance of ct holds, and target does not show,
-// to outlive the lifetime of every method target declares. A method reads the instance it was
-// called on, so it holds what the instance holds. A method with no lifetime is 'static. body is
-// ct's projected members.
+// boundHiddenLifetimes bounds each borrow that an instance of ct holds and target does not
+// expose. target exposes a borrow when both of these hold:
 //
-// The borrows are the ones ct's lifetime and type arguments write. A type argument that is
-// still a type variable contributes what its lower bounds hold. target shows a borrow when a
-// method's return type writes a lifetime the borrow outlives, and that lifetime is not
-// DeclOwned. `Iterable<&'b T>` shows what an `Array<&'a T>` holds, so the array is not bounded by
-// the interface's 'static methods. The type of a value stored as target then writes the
-// lifetime, so one method showing the borrow is enough for all of them.
+//   - The return type of one of target's methods writes a lifetime the borrow outlives.
+//   - That lifetime is not DeclOwned, so the type of a value stored as target writes it too.
 //
-// A target with no methods bounds nothing, since only a method carries a lifetime.
+// For example, `Iterable<&'b T>` exposes what an `Array<&'a T>` holds. One method exposing the
+// borrow is enough for all of target's methods, since the lifetime is in the value's type.
+//
+// A borrow that is not exposed has to outlive the lifetime of every method target declares. A
+// method reads the instance it was called on, so it holds what the instance holds. A method with
+// no lifetime is 'static. A target with no methods bounds nothing, since only a method carries a
+// lifetime.
+//
+// The borrows are the ones ct's lifetime and type arguments write. A type argument that is still
+// a type variable contributes what its lower bounds hold. body is ct's projected members.
 //
 // Call this after constraining body into target, which records those bounds.
 func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
@@ -3316,7 +3319,7 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 	if len(held.lts) == 0 {
 		return
 	}
-	shown := newHeldLifetimeCollector()
+	exposed := newHeldLifetimeCollector()
 	// passed gathers what body's methods return where target returns a class whose type
 	// arguments can carry a borrow.
 	passed := newHeldLifetimeCollector()
@@ -3329,7 +3332,7 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 		member, _ := body.ReadMember(method.Name)
 		filler, _ := member.(*soltype.MethodElem)
 		for _, sig := range method.Signatures {
-			sig.Ret.Accept(shown, soltype.Positive)
+			sig.Ret.Accept(exposed, soltype.Positive)
 			// Comparing two instances of a class records nothing for a parameter only its
 			// `&mut self` methods use, as `Iterator<T>` uses T. The borrow is then read from
 			// the type arguments themselves.
@@ -3345,9 +3348,9 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 			}
 		}
 	}
-	shownLts, passedLts := set.FromSlice(shown.lts), set.FromSlice(passed.lts)
+	exposedLts, passedLts := set.FromSlice(exposed.lts), set.FromSlice(passed.lts)
 	for _, lt := range held.lts {
-		if passedLts.Contains(lt) || outlivesAny(lt, shownLts, set.NewSet[soltype.Lifetime]()) {
+		if passedLts.Contains(lt) || outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
 			continue
 		}
 		for _, slot := range slots {
