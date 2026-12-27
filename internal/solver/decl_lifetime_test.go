@@ -377,3 +377,97 @@ func TestInferAReturnFromATypeParametersBound(t *testing.T) {
 	require.Empty(t, messagesWithSpan(t, errs))
 	require.Equal(t, "fn <T: J<'a>, 'a>(x: T) -> &{x: number}", values["f"])
 }
+
+// A call's result keeps an argument borrowed when the argument is a borrow that a type variable
+// stands for.
+func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
+	const caller = `
+		fn g() -> number {
+			val mut o = {x: 1}
+			val r = f(&o)
+			o.x = 2
+			return r.x
+		}
+	`
+	conflict := []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"}
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"ABorrowBound": {
+			src:  "fn f<T: &{x: number}>(x: T) -> &{x: number} { return x }" + caller,
+			want: conflict,
+		},
+		"ADeclaredFunction": {
+			src:  "declare fn f<T: &{x: number}>(x: T) -> &{x: number}" + caller,
+			want: conflict,
+		},
+		"NoBound": {
+			src:  "declare fn f<T>(x: T) -> T" + caller,
+			want: conflict,
+		},
+		"AResultThatWrapsTheArgument": {
+			src: `
+				declare fn f<T>(x: T) -> {v: T}
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.v.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AGenericClass": {
+			src: `
+				class Box<T> { v: T, constructor(&mut self, v: T) { self.v = v } }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = Box(&o)
+					o.x = 2
+					return r.v.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AfterTheLastUse": {
+			src: `
+				declare fn f<T>(x: T) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o).x
+					o.x = 2
+					return r
+				}
+			`,
+		},
+		"AnUnrelatedTypeParameter": {
+			src: `
+				declare fn f<T, U>(x: T, y: U) -> U
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o, 5)
+					o.x = 2
+					return r
+				}
+			`,
+		},
+		"ACopiedField": {
+			src: `
+				declare fn f<T>(x: T) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(o.x)
+					o.x = 2
+					return r
+				}
+			`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
