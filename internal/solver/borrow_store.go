@@ -1,6 +1,8 @@
 package solver
 
 import (
+	"slices"
+
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
@@ -134,7 +136,8 @@ func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam)
 }
 
 // returnEdge is one position of a call's result that holds what an argument borrows, as the
-// signature spells it by sharing a lifetime between the argument and the return type. In
+// signature spells it by sharing a lifetime or a type variable between the argument and the
+// return type. In
 //
 //	declare fn pick<'a>(p: &'a {x: number}) -> &'a {x: number}
 //
@@ -145,54 +148,89 @@ type returnEdge struct {
 	// `path` is the field path within the result where the borrow lands. A position the walk
 	// cannot name keeps the path of its container, as storeEdge.path does.
 	path []placeSeg
-	// `direct` records that the shared lifetime is the argument's OWN borrow lifetime, so the
-	// result holds the argument's borrow, as storeEdge.direct describes for a store. An edge
-	// whose `direct` is false passes only what the argument's referent holds.
+	// `direct` records that what the two share covers the argument's OWN borrow, so the result
+	// holds that borrow, as storeEdge.direct describes for a store. The shared part is then the
+	// borrow's lifetime or a type variable the borrow is the type argument of. An edge whose `direct` is false passes only what the argument's referent holds.
 	direct bool
 }
 
 // callReturnEdges returns the edges from each argument of fn, and from the receiver `self`
-// when it is not nil, to the positions of the return type whose lifetime a lifetime of the
-// argument flows into, as lifetimeFlowsInto decides. Every lifetime a source position's type
-// mentions counts, the way callStoreEdges reads a source. A position whose type mentions no
-// lifetime takes no edge. When a walk of the position or of the return type exhausts its
-// allowance, the position takes a `direct` edge at the whole result.
+// when it is not nil, to the positions of the return type that a lifetime or a type variable
+// of the argument flows into. lifetimeFlowsInto and typeVarFlowsInto decide which do.
+//
+// Every lifetime a source position's type mentions counts, the way callStoreEdges reads a
+// source. When a walk of the position or of the return type exhausts its allowance, a position
+// that mentions a lifetime takes a `direct` edge at the whole result.
+//
+// A type variable stands for a type argument, which can be a borrow or hold one. In
+//
+//	declare fn wrap<T>(v: T) -> {held: T}
+//
+// the result of `wrap(&q)` holds the borrow of q at `held`. A type variable whose value can
+// hold no borrow, as canHoldBorrow decides, takes no edge.
 func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam) []returnEdge {
 	if fn.Ret == nil {
 		return nil
 	}
 
-	sites, retTruncated := lifetimeSites(ctx, fn.Ret)
-	if len(sites) == 0 && !retTruncated {
+	ret := carriersIn(ctx, fn.Ret, nil, false)
+	writesLifetime := len(ret.lts) > 0 || ret.truncated
+
+	// The return type of a function without a return annotation is a variable, and its lower
+	// bounds are the types the body returns. For `fn mk(x) { return {a: x} }` the bound is what
+	// says the argument lands at `a`. Each bound is walked on its own, so a recursive type that
+	// one argument put there does not mark the return type itself truncated.
+	for _, site := range slices.Clone(ret.tvs) {
+		for _, lb := range site.v.LowerBounds {
+			bound := carriersIn(ctx, lb, site.path, true)
+			ret.lts = append(ret.lts, bound.lts...)
+			ret.tvs = append(ret.tvs, bound.tvs...)
+		}
+	}
+	if len(ret.lts) == 0 && len(ret.tvs) == 0 && !ret.truncated {
 		return nil
 	}
 
-	// The map's order is random, so the sites are read in the order the walk reaches them.
-	retLts, _ := lifetimeVarsIn(ctx, fn.Ret)
 	var out []returnEdge
 	// `own` is the type of one argument the position receives, whose borrow lifetime is the
 	// argument's own.
 	add := func(i int, t, own soltype.Type) {
-		lts, truncated := lifetimeVarsIn(ctx, t)
-		if !truncated && len(lts) == 0 {
-			return
-		}
-		if truncated || retTruncated {
+		src := carriersIn(ctx, t, nil, false)
+		if (src.truncated && writesLifetime) || (ret.truncated && len(src.lts) > 0) {
 			out = append(out, returnEdge{arg: i, direct: true})
 			return
 		}
-		src, isRef := own.(*soltype.RefType)
-		for _, lv := range lts {
-			direct := isRef && src.Lt == soltype.Lifetime(lv)
-			for _, site := range retLts {
+
+		ref, isRef := own.(*soltype.RefType)
+		seenLts := set.NewSet[*soltype.LifetimeVar]()
+		for _, from := range src.lts {
+			if seenLts.Contains(from.v) {
+				continue
+			}
+			seenLts.Add(from.v)
+
+			direct := isRef && ref.Lt == soltype.Lifetime(from.v)
+			for _, to := range ret.lts {
 				// A body-carrying function shares no variable between a parameter and its
 				// return. Instantiating it gives the return's lifetime the parameter's as a
 				// lower bound, so the result of `fn pick(p: &{x: number}) -> &{x: number}`
 				// relates to p only through that bound.
-				if lifetimeFlowsInto(lv, site) {
-					for _, path := range sites[site] {
-						out = append(out, returnEdge{arg: i, path: path, direct: direct})
-					}
+				if lifetimeFlowsInto(from.v, to.v) {
+					out = append(out, returnEdge{arg: i, path: to.path, direct: direct})
+				}
+			}
+		}
+
+		for _, from := range src.tvs {
+			if !canHoldBorrow(ctx, from.v) {
+				continue
+			}
+			for _, to := range ret.tvs {
+				// A type variable outside a borrow covers the argument's own borrow, as T does
+				// in `wrap(&q)` above. One inside a borrow, as in `v: &T`, covers only the
+				// referent.
+				if typeVarFlowsInto(from.v, to.v) {
+					out = append(out, returnEdge{arg: i, path: to.path, direct: !from.inBorrow})
 				}
 			}
 		}
@@ -212,6 +250,143 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 		add(i, p.Type, own)
 	}
 	return out
+}
+
+// carriers holds the variables of a type that a borrow can reach a call's result through, each
+// in the order the walk reaches it. truncated is as walkLifetimes describes.
+type carriers struct {
+	lts       []carrierSite[*soltype.LifetimeVar]
+	tvs       []carrierSite[*soltype.TypeVarType]
+	truncated bool
+}
+
+// carrierSite is one occurrence of the variable `v` in a type, at the field path `path`.
+// `inBorrow` records that a type variable occurs inside a borrow's referent.
+type carrierSite[V any] struct {
+	v        V
+	path     []placeSeg
+	inBorrow bool
+}
+
+// carriersIn returns the lifetime variables and type variables that occur in t, at paths that
+// extend base. `throughBounds` also walks the lower bounds of each type variable, at the
+// variable's own path.
+//
+// When the walk exhausts an allowance, the result comes from a second walk that reports what
+// an alias's arguments hold at the alias's own path. An alias body names no type variable but
+// its parameters, so that walk misses none of the variables an expansion holds.
+func carriersIn(ctx *Context, t soltype.Type, base []placeSeg, throughBounds bool) carriers {
+	collect := func(expandAliases bool) carriers {
+		var found carriers
+		w := newLifetimeWalk(ctx, func(lv *soltype.LifetimeVar, path []placeSeg) {
+			found.lts = append(found.lts, carrierSite[*soltype.LifetimeVar]{v: lv, path: path})
+		})
+		w.aliasArgsOnly = !expandAliases
+		w.visitVar = func(tv *soltype.TypeVarType, path []placeSeg) {
+			found.tvs = append(found.tvs, carrierSite[*soltype.TypeVarType]{v: tv, path: path, inBorrow: w.borrowDepth > 0})
+			if throughBounds {
+				for _, lb := range tv.LowerBounds {
+					w.walk(lb, path)
+				}
+			}
+		}
+		w.walk(t, base)
+		found.truncated = w.truncated
+		return found
+	}
+
+	found := collect(true)
+	if found.truncated {
+		found = collect(false)
+		found.truncated = true
+	}
+	return found
+}
+
+// canHoldBorrow reports whether a value of type t can be a borrow, a function, or a value that
+// holds one. A function counts because a closure borrows what it captures. A type variable can
+// when one of its lower bounds can, or when it has none yet, since its value is then unknown.
+func canHoldBorrow(ctx *Context, t soltype.Type) bool {
+	f := &borrowHolderFinder{ctx: ctx, vars: set.NewSet[*soltype.TypeVarType](), aliases: set.NewSet[string]()}
+	t.Accept(f, soltype.Positive)
+	return f.found
+}
+
+// borrowHolderFinder is the visitor behind canHoldBorrow. `vars` and `aliases` hold the type
+// variables and the alias names already entered. An alias body is walked once per name, since
+// the arguments of each reference are walked as its children.
+type borrowHolderFinder struct {
+	ctx     *Context
+	vars    set.Set[*soltype.TypeVarType]
+	aliases set.Set[string]
+	found   bool
+}
+
+func (f *borrowHolderFinder) EnterType(t soltype.Type, pol soltype.Polarity) soltype.EnterResult {
+	switch t := t.(type) {
+	case *soltype.RefType, *soltype.FuncType, *soltype.FunctionTopType, *soltype.UnknownType, *soltype.SkolemType:
+		f.found = true
+	case *soltype.ClassType:
+		f.found = f.found || len(t.LifetimeArgs) > 0
+	case *soltype.TypeVarType:
+		if f.vars.Contains(t) {
+			break
+		}
+		f.vars.Add(t)
+		if len(t.LowerBounds) == 0 {
+			f.found = true
+		}
+		for _, lb := range t.LowerBounds {
+			if !f.found {
+				lb.Accept(f, pol)
+			}
+		}
+	case *soltype.AliasType:
+		if !f.found && !f.aliases.Contains(t.Name) {
+			f.aliases.Add(t.Name)
+			f.ctx.expandAlias(t).Accept(f, pol)
+		}
+	}
+	return soltype.EnterResult{SkipChildren: f.found}
+}
+
+func (f *borrowHolderFinder) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
+
+// typeVarFlowsInto reports whether a value of type `from` can reach a position of type `to`
+// through subtype bounds between type variables. constrain records `v <: w` on one side only,
+// as an upper bound of v or a lower bound of w. So the answer is yes when a variable reached
+// from `from` through upper bounds is also reached from `to` through lower bounds. The two
+// being one variable is the shortest such case.
+func typeVarFlowsInto(from, to *soltype.TypeVarType) bool {
+	above := reachableVars(from, func(v *soltype.TypeVarType) []soltype.Type { return v.UpperBounds })
+	below := reachableVars(to, func(v *soltype.TypeVarType) []soltype.Type { return v.LowerBounds })
+	for v := range above {
+		if below.Contains(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// reachableVars returns `start` and every type variable reached from it by following the
+// variables among the bounds that `bounds` returns.
+func reachableVars(start *soltype.TypeVarType, bounds func(*soltype.TypeVarType) []soltype.Type) set.Set[*soltype.TypeVarType] {
+	seen := set.NewSet[*soltype.TypeVarType]()
+	stack := []*soltype.TypeVarType{start}
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen.Contains(v) {
+			continue
+		}
+		seen.Add(v)
+		for _, b := range bounds(v) {
+			if bv, ok := b.(*soltype.TypeVarType); ok {
+				stack = append(stack, bv)
+			}
+		}
+	}
+	return seen
 }
 
 // lifetimeFlowsInto reports whether data of lifetime `from` can reach a borrow of lifetime
@@ -310,15 +485,21 @@ func lifetimeVarsIn(ctx *Context, t soltype.Type) ([]*soltype.LifetimeVar, bool)
 func walkLifetimes(
 	ctx *Context, t soltype.Type, visit func(*soltype.LifetimeVar, []placeSeg),
 ) (truncated bool) {
-	w := &lifetimeWalk{
+	w := newLifetimeWalk(ctx, visit)
+	w.walk(t, nil)
+	return w.truncated
+}
+
+// newLifetimeWalk returns a walk with its full allowances that calls visit for each lifetime
+// variable.
+func newLifetimeWalk(ctx *Context, visit func(*soltype.LifetimeVar, []placeSeg)) *lifetimeWalk {
+	return &lifetimeWalk{
 		ctx:            ctx,
 		visit:          visit,
 		onPath:         set.NewSet[soltype.Type](),
 		nodesLeft:      maxLifetimeWalkNodes,
 		aliasDepthLeft: maxAliasExpansionDepth,
 	}
-	w.walk(t, nil)
-	return w.truncated
 }
 
 // maxLifetimeWalkNodes bounds how many type nodes one walk visits. Alias expansion is what
@@ -351,9 +532,15 @@ const maxAliasExpansionDepth = 8
 //     maxAliasExpansionDepth.
 //   - nodesLeft caps the total nodes visited. See maxLifetimeWalkNodes.
 type lifetimeWalk struct {
-	ctx    *Context
-	visit  func(*soltype.LifetimeVar, []placeSeg)
-	onPath set.Set[soltype.Type]
+	ctx   *Context
+	visit func(*soltype.LifetimeVar, []placeSeg)
+	// visitVar is called for each type variable, or is nil when the caller reads only lifetimes.
+	visitVar func(*soltype.TypeVarType, []placeSeg)
+	// borrowDepth counts the borrows around the node being walked.
+	borrowDepth int
+	// aliasArgsOnly attributes an alias's arguments to its own path instead of expanding it.
+	aliasArgsOnly bool
+	onPath        set.Set[soltype.Type]
 	// nodesLeft is the node allowance remaining for the WHOLE walk, counted down from
 	// maxLifetimeWalkNodes. It is never restored, so every branch spends one shared pool.
 	nodesLeft int
@@ -384,6 +571,7 @@ type lifetimeWalk struct {
 //     reachable through the whole.
 //   - An alias descends its expansion at base. An alias is transparent, so `Holder<'a>` is
 //     searched the way the object it names is.
+//   - A type variable is reported at base. The walk itself does not descend its bounds.
 //
 // Any other kind stops the walk there, so the call reads as storing nothing through it. That
 // silence is deliberate, unlike the truncation an allowance causes: the kind holds no
@@ -405,7 +593,13 @@ func (w *lifetimeWalk) walk(t soltype.Type, base []placeSeg) {
 		if lv, ok := t.Lt.(*soltype.LifetimeVar); ok {
 			w.visit(lv, base)
 		}
+		w.borrowDepth++
 		w.walk(t.Inner, base)
+		w.borrowDepth--
+	case *soltype.TypeVarType:
+		if w.visitVar != nil {
+			w.visitVar(t, base)
+		}
 	case *soltype.ObjectType:
 		for _, elem := range t.Elems {
 			prop, isProp := elem.(*soltype.PropertyElem)
@@ -452,7 +646,7 @@ func (w *lifetimeWalk) walk(t soltype.Type, base []placeSeg) {
 // path. An alias with no expansion — unregistered, bodyless, or reached with the chain's alias
 // depth spent — has its arguments attributed to base instead of being dropped.
 func (w *lifetimeWalk) walkAlias(t *soltype.AliasType, base []placeSeg) {
-	if w.ctx != nil {
+	if w.ctx != nil && !w.aliasArgsOnly {
 		if def, ok := w.ctx.aliasDef(t.Name); ok && def.Body != nil {
 			if w.aliasDepthLeft <= 0 {
 				// The expansion this would have walked holds occurrences the caller does not
