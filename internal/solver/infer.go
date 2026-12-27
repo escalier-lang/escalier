@@ -1075,66 +1075,8 @@ func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
 	}
 	reported := set.NewSet[diagnostic]()
 	for _, e := range errs {
-		switch err := e.(type) {
-		case *CannotConstrainError:
-			err.prov, err.site = c.prov, n
-			err.shownSub, err.shownSuper = c.ctx.nameRigidParams(err.Sub), c.ctx.nameRigidParams(err.Super)
-		case *ExpansionLimitError:
-			err.prov, err.site = c.prov, n
-		case *AmbiguousUnionCommitWarning:
-			err.prov, err.site = c.prov, n
-			err.shownUnion = c.ctx.nameRigidParams(err.Union)
-			err.shownCommitted = c.ctx.nameRigidParams(err.Committed)
-			err.shownAlternate = c.ctx.nameRigidParams(err.Alternate)
-		case *TupleLengthMismatchError:
-			err.prov, err.site = c.prov, n
-		case *LifetimeBinderNotSatisfiedError:
-			err.Node = n
-		case *MissingPropertyError:
-			err.prov, err.site = c.prov, n
-		case *InexactIntoExactError:
-			err.prov, err.site = c.prov, n
-		case *InexactTupleIntoExactError:
-			err.prov, err.site = c.prov, n
-		case *ExtraPropertyError:
-			err.prov, err.site = c.prov, n
-		case *OptionalPropertyError:
-			err.prov, err.site = c.prov, n
-		case *UnknownObjectKeyError:
-			err.prov, err.site = c.prov, n
-		case *TupleIndexOutOfRangeError:
-			err.prov, err.site = c.prov, n
-		case *TemplateLitTooComplexError:
-			err.prov, err.site = c.prov, n
-		case *RequiredUncountableKeysError:
-			err.prov, err.site = c.prov, n
-		case *IndexSignatureKeyError:
-			err.prov, err.site = c.prov, n
-		case *NoIndexSignatureError:
-			err.prov, err.site = c.prov, n
-		case *ExactNonFinalClassError:
-			err.prov, err.site = c.prov, n
-		case *FuncArityMismatchError:
-			err.prov, err.site = c.prov, n
-		case *MutabilityMismatchError:
-			err.prov, err.site = c.prov, n
-		case *BorrowEscapeError:
-			err.prov, err.site = c.prov, n
-		case *FuncKeptForStaticError:
-			err.prov, err.site = c.prov, n
-			if !c.sortFuncKeptForStatic(err) {
-				continue
-			}
-		case *ClassIntoExactObjectError:
-			err.prov, err.site = c.prov, n
-		case *StructuralIntoClassError:
-			err.prov, err.site = c.prov, n
-		case *ReadonlyFieldError:
-			err.site = n
-		case *ReadonlyFieldSubtypeError:
-			err.site = n
-		case *RaisingGetterPropertyError:
-			err.site = n
+		if !c.stampBlame(n, e, 0) {
+			continue
 		}
 		d := diagnostic{span: e.Span(), msg: e.Message()}
 		if reported.Contains(d) {
@@ -1143,6 +1085,91 @@ func (c *checker) blameConstraintErrors(n ast.Node, errs []SolverError) {
 		reported.Add(d)
 		c.errs = append(c.errs, e)
 	}
+}
+
+// stampBlame gives e the Prov table and the constraint node n, which its Span and Related read,
+// and the display copies its message renders. It returns false for an error that is not to be
+// reported. depth is 0 for an error reported on its own, and one more than the enclosing error's
+// for the cause of a union mismatch.
+func (c *checker) stampBlame(n ast.Node, e SolverError, depth int) bool {
+	switch err := e.(type) {
+	case *CannotConstrainError:
+		err.prov, err.site = c.prov, n
+		err.shownSub, err.shownSuper = c.ctx.nameRigidParams(err.Sub), c.ctx.nameRigidParams(err.Super)
+		// This runs for a reported error alone. constrain also fails inside trials whose errors
+		// are discarded, and explaining those would repeat the work at every level of a nested
+		// union.
+		err.unionMismatch, err.isObjectUnion = c.ctx.explainUnionMismatch(err.Sub, err.Super, depth)
+		if m := err.unionMismatch; m != nil {
+			causes := m.causes
+			m.causes = nil
+			for _, cause := range causes {
+				if c.stampBlame(n, cause, depth+1) {
+					m.causes = append(m.causes, cause)
+				}
+			}
+			if len(causes) > 0 && len(m.causes) == 0 {
+				err.unionMismatch = nil
+			}
+		}
+	case *ExpansionLimitError:
+		err.prov, err.site = c.prov, n
+	case *AmbiguousUnionCommitWarning:
+		err.prov, err.site = c.prov, n
+		err.shownUnion = c.ctx.nameRigidParams(err.Union)
+		err.shownCommitted = c.ctx.nameRigidParams(err.Committed)
+		err.shownAlternate = c.ctx.nameRigidParams(err.Alternate)
+	case *TupleLengthMismatchError:
+		err.prov, err.site = c.prov, n
+	case *LifetimeBinderNotSatisfiedError:
+		err.Node = n
+	case *MissingPropertyError:
+		err.prov, err.site = c.prov, n
+	case *InexactIntoExactError:
+		err.prov, err.site = c.prov, n
+	case *InexactTupleIntoExactError:
+		err.prov, err.site = c.prov, n
+	case *ExtraPropertyError:
+		err.prov, err.site = c.prov, n
+	case *OptionalPropertyError:
+		err.prov, err.site = c.prov, n
+	case *UnknownObjectKeyError:
+		err.prov, err.site = c.prov, n
+	case *TupleIndexOutOfRangeError:
+		err.prov, err.site = c.prov, n
+	case *TemplateLitTooComplexError:
+		err.prov, err.site = c.prov, n
+	case *RequiredUncountableKeysError:
+		err.prov, err.site = c.prov, n
+	case *IndexSignatureKeyError:
+		err.prov, err.site = c.prov, n
+	case *NoIndexSignatureError:
+		err.prov, err.site = c.prov, n
+	case *ExactNonFinalClassError:
+		err.prov, err.site = c.prov, n
+	case *FuncArityMismatchError:
+		err.prov, err.site = c.prov, n
+	case *MutabilityMismatchError:
+		err.prov, err.site = c.prov, n
+	case *BorrowEscapeError:
+		err.prov, err.site = c.prov, n
+	case *FuncKeptForStaticError:
+		err.prov, err.site = c.prov, n
+		if !c.sortFuncKeptForStatic(err) {
+			return false
+		}
+	case *ClassIntoExactObjectError:
+		err.prov, err.site = c.prov, n
+	case *StructuralIntoClassError:
+		err.prov, err.site = c.prov, n
+	case *ReadonlyFieldError:
+		err.site = n
+	case *ReadonlyFieldSubtypeError:
+		err.site = n
+	case *RaisingGetterPropertyError:
+		err.site = n
+	}
+	return true
 }
 
 // report accumulates a structured error and returns the error-recovery sentinel
