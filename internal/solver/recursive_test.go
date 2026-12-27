@@ -552,8 +552,9 @@ func TestConstrainRecursiveSeenSetCloses(t *testing.T) {
 
 // TestConstrainRecursiveAliasThroughUnion covers comparisons between recursive aliases whose
 // recursive reference sits in a union. The rows with no error, and the rows with only a type
-// mismatch, close on a repeated pair or on a proof that covers every argument. The rows naming the expansion limit have no pair that
-// repeats, and they assert that the comparison stops even though it branches at every lap.
+// mismatch, close on a repeated pair or on a proof that covers every argument. The rows naming the
+// expansion limit have no pair that repeats, and they assert that the comparison stops even though
+// it branches at every lap.
 func TestConstrainRecursiveAliasThroughUnion(t *testing.T) {
 	const cutOff = " reached the limit of 200 type-operator expansions and was cut off; either the " +
 		"two sides recurse without ever repeating a pair the check can close on, or their alias " +

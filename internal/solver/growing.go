@@ -196,20 +196,26 @@ type typeParamSlot struct {
 //
 // The answer errs towards true, since an argument such as `T | null` stops changing after one step.
 //
-// An alias that reaches a definition with no resolved body reports false, and that answer is not
-// memoized because the definition is about to be filled in.
+// A reachable alias with no resolved body adds no edges. Its body can only add a cycle once it is
+// filled in, so a true answer stands and is memoized, and a false one is asked again next time. An
+// unregistered alias also adds no edges, and expandAlias gives it no body to unfold.
 func (c *Context) isGrowingAlias(name string) bool {
 	if growing, done := c.growingAliases[name]; done {
 		return growing
 	}
 	g := &paramFlow{edges: map[typeParamSlot][]paramEdge{}}
+	bodyPending := false
 	visited := set.FromSlice([]string{name})
 	for pending := []string{name}; len(pending) > 0; {
 		alias := pending[0]
 		pending = pending[1:]
 		def, ok := c.aliasDef(alias)
-		if !ok || def.Body == nil {
-			return false
+		if !ok {
+			continue
+		}
+		if def.Body == nil {
+			bodyPending = true
+			continue
 		}
 		g.enter(alias, def)
 		def.Body.Accept(g, soltype.Positive)
@@ -220,10 +226,13 @@ func (c *Context) isGrowingAlias(name string) bool {
 			}
 		}
 	}
+	growing := g.hasGrowingCycle()
+	if bodyPending && !growing {
+		return false
+	}
 	if c.growingAliases == nil {
 		c.growingAliases = map[string]bool{}
 	}
-	growing := g.hasGrowingCycle()
 	c.growingAliases[name] = growing
 	return growing
 }

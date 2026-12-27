@@ -45,3 +45,40 @@ func TestIsGrowingAlias(t *testing.T) {
 		})
 	}
 }
+
+// TestIsGrowingAliasSkipsUnresolvedReference asserts that a reachable alias with no body leaves the
+// answer to the bodies that are resolved, and that a false answer is asked again once it has one.
+func TestIsGrowingAliasSkipsUnresolvedReference(t *testing.T) {
+	infer := func(t *testing.T, src string) *Context {
+		module := parseModuleFiles(t, map[string]string{"input.esc": src})
+		c := newTestChecker()
+		c.inferDepGraph(c.preludeScope().Child(), 0, module, dep_graph.BuildDepGraph(module))
+		require.Empty(t, Messages(c.errs))
+		c.ctx.growingAliases = nil
+		return c.ctx
+	}
+	t.Run("the growing recursion is in the resolved body", func(t *testing.T) {
+		src := `
+			type X<T> = {v: T, y: Y<T>, next: X<{v: T}> | null}
+			type Y<T> = {w: T}
+		`
+		pending := infer(t, src)
+		pending.aliases["Y"].Body = nil
+		require.True(t, pending.isGrowingAlias("X"))
+
+		unregistered := infer(t, src)
+		delete(unregistered.aliases, "Y")
+		require.True(t, unregistered.isGrowingAlias("X"))
+	})
+	t.Run("the growing recursion runs through the pending body", func(t *testing.T) {
+		c := infer(t, `
+			type X<T> = {v: T, next: Y<T> | null}
+			type Y<T> = {w: T, next: X<[T]> | null}
+		`)
+		body := c.aliases["Y"].Body
+		c.aliases["Y"].Body = nil
+		require.False(t, c.isGrowingAlias("X"))
+		c.aliases["Y"].Body = body
+		require.True(t, c.isGrowingAlias("X"))
+	})
+}
