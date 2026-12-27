@@ -1,6 +1,8 @@
 package solver
 
 import (
+	"slices"
+
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/set"
 )
@@ -22,9 +24,9 @@ import (
 // opaque boundary and neither collects its inner borrows here nor counts them toward this
 // signature's binders.
 //
-// A lifetime an enclosing class or function binds is in scope with no clause of this
-// signature's own. c.declLifetimes holds a class's names, which a class member writing the
-// class's `'a` needs. c.enclosingLifetimes holds an enclosing function's names, which a
+// A lifetime an enclosing declaration or function binds is in scope with no clause of this
+// signature's own. c.declLifetimes holds the names a class, an interface or a type alias
+// binds, which a member writing the declaration's `'a` needs. c.enclosingLifetimes holds an enclosing function's names, which a
 // closure written in `fn outer<'a>` needs to write `'a fn () -> undefined`.
 //
 // Recovery is left to namedLifetime, which mints a fresh lifetime for an undeclared name
@@ -89,7 +91,7 @@ func (c *checker) checkLifetimeDeclarations(lifetimeParams []*ast.LifetimeParam,
 		if _, ok := declared[u.Name]; ok {
 			continue
 		}
-		// A name the enclosing class binds is in scope here without a clause of this
+		// A name the enclosing declaration binds is in scope here without a clause of this
 		// signature's own. The binder sits on `class Holder<'a>`, so a member writing `&'a`
 		// is declared even though the member binds nothing. It marks no binder of this
 		// signature used, since a member that rebinds the name lands in the declared map
@@ -123,6 +125,66 @@ func (c *checker) checkLifetimeDeclarations(lifetimeParams []*ast.LifetimeParam,
 		if !used.Contains(name) {
 			c.report(&UnusedLifetimeParamError{Name: name, Param: declared[name]})
 		}
+	}
+}
+
+// reportDuplicateLifetimeParams reports each parameter in params that repeats an earlier name.
+func (c *checker) reportDuplicateLifetimeParams(params []*ast.LifetimeParam) {
+	first := map[string]*ast.LifetimeParam{}
+	for _, p := range params {
+		if kept, seen := first[p.Name]; seen {
+			c.report(&DuplicateLifetimeParamError{Name: p.Name, Param: p, First: kept})
+			continue
+		}
+		first[p.Name] = p
+	}
+}
+
+// checkDeclLifetimes reports each lifetime an interface or a type alias writes that its own
+// `<…>` list does not bind. written holds the annotations in the declaration's body and
+// `extends` clause. The bounds of both parameter lists are checked too. A signature inside
+// written is checked where it resolves. binder names the declaration's kind for the message.
+//
+// c.declLifetimes must hold the declaration's own lifetimes.
+func (c *checker) checkDeclLifetimes(binder string, ltParams []*ast.LifetimeParam, typeParams []*ast.TypeParam, written []ast.TypeAnn) {
+	var col lifetimeUseCollector
+	for _, p := range ltParams {
+		for _, b := range p.Bounds {
+			col.addLifetime(b)
+		}
+	}
+	for _, p := range typeParams {
+		for _, ann := range []ast.TypeAnn{p.UpperBound, p.LowerBound, p.Default} {
+			if ann != nil {
+				ann.Accept(&col)
+			}
+		}
+	}
+	for _, ann := range written {
+		ann.Accept(&col)
+	}
+	c.reportUndeclaredDeclLifetimes(binder, ltParams, &col)
+}
+
+// reportUndeclaredDeclLifetimes reports each use in col that c.declLifetimes does not hold.
+// ltParams is the declaration's `<'a>` list, which the message draws its suggestions from, and
+// binder names the declaration's kind.
+func (c *checker) reportUndeclaredDeclLifetimes(binder string, ltParams []*ast.LifetimeParam, col *lifetimeUseCollector) {
+	declaredOrder := make([]string, 0, len(ltParams))
+	for _, p := range ltParams {
+		declaredOrder = append(declaredOrder, p.Name)
+	}
+	for _, u := range slices.Concat(col.uses, col.refArgs) {
+		if _, ok := c.declLifetimes[u.Name]; ok {
+			continue
+		}
+		c.report(&UndeclaredLifetimeError{
+			Name:        u.Name,
+			Suggestions: nearestLifetimes(u.Name, declaredOrder),
+			hasClause:   len(ltParams) > 0,
+			binder:      binder,
+			span:        u.Span(),
+		})
 	}
 }
 

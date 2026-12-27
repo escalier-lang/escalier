@@ -51,7 +51,7 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		},
 		"AnInterface": {
 			src:  "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number" + body,
-			want: []string{"this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing"},
+			want: []string{"this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter, as in `interface I<'a> {'a m(…) -> …}`"},
 		},
 		"AnAliasWithALifetimeParameter": {
 			src: "type I<'a> = {'a m(&self) -> number}\ndeclare fn take<'a>(t: &I<'a>) -> number" + body,
@@ -80,7 +80,7 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		// The interface's method holds no short borrow, and the parameter's may.
 		"AParameterIntoAnInterface": {
 			src:  "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{m(&self) -> number}) -> number { return take(t) }",
-			want: []string{"`t` may hold borrows that do not live for 'static, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing"},
+			want: []string{"`t` may hold borrows that do not live for 'static, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter, as in `interface I<'a> {'a m(…) -> …}`"},
 		},
 		"AStaticParameterIntoAnInterface": {
 			src: "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{'static m(&self) -> number}) -> number { return take(t) }",
@@ -131,15 +131,15 @@ func TestAnElidedLifetimeIsReportedAtItsDeclaration(t *testing.T) {
 	}{
 		"InterfaceProperty": {
 			src:  "interface I { m: fn () -> number }" + object,
-			want: "this closure borrows `p`, but a function type in `I` has no lifetime, which means 'static there; pass a function that borrows nothing",
+			want: "this closure borrows `p`, but a function type in `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter `'a` and write `'a fn (…) -> …`",
 		},
 		"InheritedMethod": {
 			src:  "interface Base { m(&self) -> number }\ninterface I extends Base {}" + object,
-			want: "this closure borrows `p`, but method `m` of `Base` has no lifetime, which means 'static there; pass a function that borrows nothing",
+			want: "this closure borrows `p`, but method `m` of `Base` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `Base` a lifetime parameter, as in `interface Base<'a> {'a m(…) -> …}`",
 		},
 		"GenericInterfaceMethod": {
 			src:  "interface I<T> { m(&self) -> T }" + generic,
-			want: "this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing",
+			want: "this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter, as in `interface I<'a> {'a m(…) -> …}`",
 		},
 		"WrittenStatic": {
 			src:  "interface I { 'static m(&self) -> number }" + object,

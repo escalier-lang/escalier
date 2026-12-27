@@ -2777,12 +2777,14 @@ func elidedLifetimeReason(in *soltype.ElidedLifetime) string {
 	return what + " has no lifetime, which means 'static there"
 }
 
-// elidedLifetimeFix returns the clause that suggests a lifetime parameter for the type alias
-// `in` names. It is "" for an interface, which cannot declare one.
+// elidedLifetimeFix returns the clause that suggests a lifetime parameter for the interface or
+// type alias `in` names. It is "" for a standard library declaration.
 func elidedLifetimeFix(in *soltype.ElidedLifetime) string {
 	switch {
-	case !in.Alias:
+	case in.Stdlib:
 		return ""
+	case in.Method != "" && !in.Alias:
+		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `interface %s<'a> {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
 	case in.Method != "":
 		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `type %s<'a> = {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
 	default:
@@ -2834,7 +2836,8 @@ type UndeclaredLifetimeError struct {
 	hasClause   bool     // whether the signature carries any `<…>` binder at all
 	// binder names what the missing `<…>` clause belongs to, so the hint points at the
 	// declaration the reader has to edit. Empty reads as "function signature", the case a
-	// signature's own scan reports; a class field's scan names the class instead.
+	// signature's own scan reports. A class, interface or type alias declaration's scan names
+	// that declaration instead.
 	binder string
 	span   ast.Span
 }
@@ -2862,7 +2865,11 @@ func (e *UndeclaredLifetimeError) Message() string {
 	default:
 		// A clause exists but no declared name is close enough to be a likely typo, so
 		// point at declaring the name rather than guessing a correction.
-		msg += "; add `<'" + e.Name + ">` to the signature's lifetime list"
+		list := "signature"
+		if e.binder != "" {
+			list = e.binder
+		}
+		msg += "; add `<'" + e.Name + ">` to the " + list + "'s lifetime list"
 	}
 	return msg
 }

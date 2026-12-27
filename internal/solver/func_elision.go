@@ -40,12 +40,16 @@ func (c *checker) elidedFuncLifetime(lvl int) soltype.Lifetime {
 	return nil
 }
 
-// enterElisionDecl makes the declaration called name the one elidedIn returns, and returns a
-// function that restores the one in force before the call. alias reports whether it is a type
-// alias rather than an interface.
-func (c *checker) enterElisionDecl(name string, alias bool) (restore func()) {
+// enterElisionDecl makes the declaration that name declares the one elidedIn returns, and
+// returns a function that restores the one in force before the call. alias reports whether it
+// is a type alias rather than an interface.
+func (c *checker) enterElisionDecl(name *ast.Ident, alias bool) (restore func()) {
 	saved := c.elisionDecl
-	c.elisionDecl = &soltype.ElidedLifetime{Decl: name, Alias: alias}
+	c.elisionDecl = &soltype.ElidedLifetime{
+		Decl:   name.Name,
+		Alias:  alias,
+		Stdlib: name.Span().SourceID >= stdlibSourceIDBase,
+	}
 	return func() { c.elisionDecl = saved }
 }
 

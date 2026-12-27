@@ -822,14 +822,7 @@ func (c *checker) resolveClassParams(scope *Scope, lvl int, decl *ast.ClassDecl,
 func (c *checker) classLifetimeScope(
 	decl *ast.ClassDecl, params []*soltype.LifetimeParam,
 ) map[string]*soltype.LifetimeVar {
-	first := map[string]*ast.LifetimeParam{}
-	for _, p := range decl.LifetimeParams {
-		if kept, seen := first[p.Name]; seen {
-			c.report(&DuplicateLifetimeParamError{Name: p.Name, Param: p, First: kept})
-			continue
-		}
-		first[p.Name] = p
-	}
+	c.reportDuplicateLifetimeParams(decl.LifetimeParams)
 	return declaredLifetimeScope(decl.LifetimeParams, params)
 }
 
@@ -1660,23 +1653,7 @@ func (c *checker) checkClassBodyLifetimes(decl *ast.ClassDecl) {
 		impl.Accept(&col)
 	}
 
-	hasClause := len(decl.LifetimeParams) > 0
-	declaredOrder := make([]string, 0, len(decl.LifetimeParams))
-	for _, p := range decl.LifetimeParams {
-		declaredOrder = append(declaredOrder, p.Name)
-	}
-	for _, u := range append(col.uses, col.refArgs...) {
-		if _, ok := c.declLifetimes[u.Name]; ok {
-			continue
-		}
-		c.report(&UndeclaredLifetimeError{
-			Name:        u.Name,
-			Suggestions: nearestLifetimes(u.Name, declaredOrder),
-			hasClause:   hasClause,
-			binder:      "class declaration",
-			span:        u.Span(),
-		})
-	}
+	c.reportUndeclaredDeclLifetimes("class declaration", decl.LifetimeParams, &col)
 }
 
 // buildFieldSigs adds one PropertyElem per field to the instance or static body,

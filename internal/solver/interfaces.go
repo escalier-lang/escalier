@@ -35,6 +35,10 @@ type interfaceShell struct {
 	// parameters, so the body reads each `T` as the var the parameter binder
 	// minted.
 	declScope *Scope
+	// namedLts is the interface's own named-lifetime scope. Its `<'a>` parameters and a type
+	// parameter's bound resolved in it, and the body does too, so all three share one variable
+	// per name.
+	namedLts map[string]*soltype.LifetimeVar
 	// ns is the interface's dep_graph namespace. The body resolves a bare
 	// reference against it first, so a namespaced interface reaches a sibling.
 	ns string
@@ -46,15 +50,15 @@ type interfaceShell struct {
 	symbolOwner string
 }
 
-// preBindInterface resolves the group's type parameters, registers an AliasDef
+// preBindInterface resolves the group's type and lifetime parameters, registers an AliasDef
 // whose Body is still nil, and binds the name to an AliasType handle. Registering
 // the name before any body resolves is what lets a sibling interface, or this one,
 // name it while its own body is still being walked.
 //
-// The type parameters come from the first declaration, and every later one must
-// write the same list. A declaration that disagrees reports
+// Both parameter lists come from the first declaration, and every later one must
+// write the same lists. A declaration that disagrees reports
 // InterfaceTypeParamMismatchError and contributes no members, since its body reads
-// parameter names the shared list does not bind.
+// parameter names the shared lists do not bind.
 func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.InterfaceDecl, ns string) *interfaceShell {
 	first := decls[0]
 
@@ -68,12 +72,18 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 
 	qname := c.qualifyDecl(ns, first.Name.Name)
 
+	savedNamedLts := c.namedLifetimes
+	c.namedLifetimes = nil
 	declScope := scope
 	var typeParams []*soltype.TypeParam
 	if len(first.TypeParams) > 0 {
 		declScope = scope.Child()
 		typeParams = c.resolveTypeParams(declScope, lvl, first.TypeParams)
 	}
+	c.reportDuplicateLifetimeParams(first.LifetimeParams)
+	lifetimeParams := c.resolveLifetimeParams(lvl, first.LifetimeParams)
+	namedLts := c.namedLifetimes
+	c.namedLifetimes = savedNamedLts
 
 	// Every declaration's body resolves against the one parameter list above, so a
 	// declaration writing different parameter names would read them as unbound, and
@@ -90,11 +100,20 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 			})
 			continue
 		}
+		if reason, mismatch := lifetimeParamMismatch(first.LifetimeParams, d.LifetimeParams); mismatch {
+			c.report(&InterfaceTypeParamMismatchError{
+				Name:     first.Name.Name,
+				Lifetime: true,
+				Reason:   reason,
+				span:     d.Span(),
+			})
+			continue
+		}
 		merged = append(merged, d)
 	}
 	decls = merged
 
-	def := &AliasDef{TypeParams: typeParams, Level: lvl - 1}
+	def := &AliasDef{TypeParams: typeParams, LifetimeParams: lifetimeParams, Level: lvl - 1, Interface: true}
 	c.ctx.registerAlias(qname, def)
 
 	t := &soltype.AliasType{Name: qname}
@@ -110,6 +129,7 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 		lvl:         lvl,
 		qname:       qname,
 		declScope:   declScope,
+		namedLts:    namedLts,
 		ns:          ns,
 		def:         def,
 		symbolOwner: c.symbolOwners[declScopeKey(ns, first.Name.Name)],
@@ -130,10 +150,17 @@ func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	// An interface describes values that may live for the whole program, so a function type
 	// written with no lifetime in a property's type holds no borrow.
 	defer c.elideFuncsAs(elideStatic)()
-	defer c.enterElisionDecl(sh.decls[0].Name.Name, false)()
+	defer c.enterElisionDecl(sh.decls[0].Name, false)()
 	prevNS := c.classNamespace
 	c.classNamespace = sh.ns
 	defer func() { c.classNamespace = prevNS }()
+
+	savedNamedLts := c.namedLifetimes
+	c.namedLifetimes = sh.namedLts
+	defer func() { c.namedLifetimes = savedNamedLts }()
+	// A member's signature starts a lifetime scope of its own, so it reads the interface's
+	// parameters from here.
+	defer c.enterDeclLifetimeScope(declaredLifetimeScope(sh.decls[0].LifetimeParams, sh.def.LifetimeParams))()
 
 	// The shared object-member builder decides what a later declaration does to an
 	// earlier one of the same name. It appends a method's signatures rather than
@@ -148,9 +175,10 @@ func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	// `clone(&self) -> Self` resolves. The binding sits in a child scope that the `extends`
 	// references below do not see, since `Self` there would name the interface being built.
 	selfAlias := &soltype.AliasType{
-		Name:     sh.qname,
-		TypeArgs: typeParamVars(sh.def.TypeParams),
-		Defaults: paramDefaults(sh.def.TypeParams),
+		Name:         sh.qname,
+		TypeArgs:     typeParamVars(sh.def.TypeParams),
+		Defaults:     paramDefaults(sh.def.TypeParams),
+		LifetimeArgs: lifetimeParamVars(sh.def.LifetimeParams),
 	}
 	bodyScope := sh.declScope.Child()
 	bodyScope.defineType(selfTypeName, TypeBinding{Type: selfAlias})
@@ -158,6 +186,15 @@ func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	c.selfAlias = selfAlias
 	defer func() { c.selfAlias = savedSelfAlias }()
 	for _, decl := range sh.decls {
+		written := make([]ast.TypeAnn, 0, len(decl.Extends)+1)
+		for _, ext := range decl.Extends {
+			written = append(written, ext)
+		}
+		if decl.TypeAnn != nil {
+			written = append(written, decl.TypeAnn)
+		}
+		c.checkDeclLifetimes("interface declaration", decl.LifetimeParams, decl.TypeParams, written)
+
 		for _, ext := range decl.Extends {
 			if parent, ok := c.resolveTypeAnn(sh.declScope, ext, sh.lvl); ok {
 				parents = append(parents, parent)
@@ -277,19 +314,41 @@ func typeParamMismatch(first, later []*ast.TypeParam) (string, bool) {
 	return "", false
 }
 
-// InterfaceTypeParamMismatchError reports a declaration whose type-parameter list
-// differs from the first declaration of the same interface. One name binds one
-// parameter list, so the declarations have to agree on it.
+// lifetimeParamMismatch is typeParamMismatch for lifetime parameters.
+func lifetimeParamMismatch(first, later []*ast.LifetimeParam) (string, bool) {
+	if len(first) != len(later) {
+		return "they differ in how many it writes", true
+	}
+	for i := range later {
+		if first[i].Name != later[i].Name {
+			return "they differ in the names they write", true
+		}
+		if len(later[i].Bounds) > 0 {
+			return "only the first declaration may write a bound", true
+		}
+	}
+	return "", false
+}
+
+// InterfaceTypeParamMismatchError reports a declaration whose type-parameter or
+// lifetime-parameter list differs from the first declaration of the same interface. One
+// name binds one list of each, so the declarations have to agree on them.
 type InterfaceTypeParamMismatchError struct {
 	// Name is the interface every declaration in the group declares.
 	Name string
+	// Lifetime is true when the lifetime-parameter lists differ.
+	Lifetime bool
 	// Reason says how this declaration's list differs from the first's.
 	Reason string
 	span   ast.Span
 }
 
 func (e *InterfaceTypeParamMismatchError) Message() string {
-	return "declarations of interface " + e.Name + " must agree on their type parameters: " + e.Reason
+	params := "type parameters"
+	if e.Lifetime {
+		params = "lifetime parameters"
+	}
+	return "declarations of interface " + e.Name + " must agree on their " + params + ": " + e.Reason
 }
 func (e *InterfaceTypeParamMismatchError) Span() ast.Span      { return e.span }
 func (e *InterfaceTypeParamMismatchError) Related() []ast.Span { return nil }

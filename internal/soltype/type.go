@@ -359,7 +359,8 @@ type FuncType struct {
 // method with no lifetime, which reads as 'static there.
 type ElidedLifetime struct {
 	Decl   string // the interface's or alias's name
-	Alias  bool   // whether Decl is a type alias, which can declare a lifetime parameter
+	Alias  bool   // whether Decl is a type alias rather than an interface
+	Stdlib bool   // whether the standard library declares Decl, so the program cannot edit it
 	Method string // the method's name, or "" for a `fn` type
 }
 
