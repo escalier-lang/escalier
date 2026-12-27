@@ -260,7 +260,8 @@ type callSlot struct {
 //	}
 //
 // the call emits a passEvent that gives the borrow of c from `arg(pick, 0)` to the result,
-// and d receives it.
+// and d receives it. A type variable the two share, such as the T of
+// `declare fn id<T>(x: T) -> T`, passes the borrow the same way.
 type passEvent struct {
 	flowBase
 	from callSlot
@@ -268,7 +269,8 @@ type passEvent struct {
 	// argument is not written as a borrow, such as the empty path of `a` in `store(a, &b)`,
 	// or nil otherwise. A borrow held there reaches the place the store writes into.
 	through []placeSeg
-	// `direct` records that the signature shares the parameter's own borrow lifetime, so the
+	// `direct` records that the signature shares the parameter's own borrow lifetime, or a type
+	// variable the whole borrow is the type argument of, so the
 	// holder gets the borrow the slot itself takes as well as each borrow its referent holds.
 	// When `direct` is false the holder gets only the borrows the referent holds, unless one of
 	// them is mutable, as bodyDataflow.pass describes. In

@@ -1354,8 +1354,9 @@ func (c *checker) emitArgFlows(e *ast.CallExpr, fn *soltype.FuncType, ref livene
 // emitCallEnd emits the events of the call e returning, attached to `ref`, after every event
 // of its receiver and arguments. fn is the signature the arguments were applied to, or nil
 // when the call could not see one. It emits a passEvent for each lifetime fn shares between
-// a slot and a store target or the return type, as callStoreEdges and callReturnEdges find
-// them, and then the call's callEvent.
+// a slot and a store target, as callStoreEdges finds them. It emits one for each lifetime or
+// type variable fn shares between a slot and the return type, as callReturnEdges finds them.
+// The call's callEvent comes last.
 //
 // A store target is the place the target argument names, extended by the store's path, so
 // `store(&mut a.inner, &mut b)` storing at [peer] passes the borrow of b to `a.inner.peer`. A
