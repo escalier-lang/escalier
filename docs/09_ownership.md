@@ -384,6 +384,8 @@ elided `&` does:
   nothing. A field or an element type inside one of those is `'static` too.
   A closure rejected by an interface or a type alias is reported against the
   declaration that leaves the lifetime out.
+  A class instance that holds a borrow fills an interface's method only when the
+  borrow is `'static`, unless the interface's type arguments write the borrow.
 - In an annotation inside a body, the lifetime is fresh, as an elided `&` is.
 
 ```esc
