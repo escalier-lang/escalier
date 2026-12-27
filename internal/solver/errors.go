@@ -72,6 +72,19 @@ type CannotConstrainError struct {
 	// identity.
 	shownSub, shownSuper soltype.Type
 
+	// wantMember is the member of an object Super that an object Sub does not fill, and
+	// gotMember is the member Sub declares in its place. Message names the two instead of
+	// rendering both operands as `object`. gotMember is nil when Sub declares nothing in its
+	// place, and wantMember is nil when no single member decided the mismatch.
+	wantMember, gotMember soltype.ObjTypeElem
+
+	// unionMismatch says why an object Sub fits no member of a union Super, and Message
+	// renders it in place of the operands. isObjectUnion reports that the operands are such a
+	// pair, and Message then renders the two structurally when unionMismatch is nil.
+	// stampBlame assigns both.
+	unionMismatch *unionMismatch
+	isObjectUnion bool
+
 	// commitUnion and commitVar breadcrumb a failure back to a union-super trial that pinned a
 	// var. After `"hi" <: (T | number)` commits T, a later use of T as number fails here while
 	// propagating T's lower bound. The var arm sets these so Message names the union choice,
@@ -146,8 +159,11 @@ type MissingPropertyError struct {
 	Sub, Super *soltype.ObjectType
 	Name       string
 	Primitive  soltype.Type
-	prov       NodeResolver // M2.5: type→node index (§3.5)
-	site       ast.Node     // M2.5: constraint node fallback when the property var has no entry
+	// found is the method, getter, or setter Sub declares under Name, which Message names. It is
+	// nil when Sub declares no such member and when the requirement is a field read.
+	found soltype.ObjTypeElem
+	prov  NodeResolver // M2.5: type→node index (§3.5)
+	site  ast.Node     // M2.5: constraint node fallback when the property var has no entry
 }
 
 // InexactIntoExactError fires on ObjectType <: ObjectType when the super is exact
@@ -656,7 +672,26 @@ func (*ClassDoesNotImplementInterfaceError) isSolverError() {}
 // --- Per-operand blame (§3.5): each constraint kind follows its operands through
 // Prov on demand, falling back to its own site (where it keeps one) ---
 
-func (e *CannotConstrainError) Span() ast.Span      { return spanOf(e.prov, e.Sub, e.site) }
+func (e *CannotConstrainError) Span() ast.Span {
+	span := spanOf(e.prov, e.Sub, e.site)
+	if e.unionMismatch == nil {
+		return span
+	}
+	// A union mismatch names one property of the object, so the property's value is blamed
+	// when it has a node inside the site.
+	inner := ast.Span{}
+	if len(e.unionMismatch.causes) == 0 {
+		if e.unionMismatch.got != nil {
+			inner = spanOf(e.prov, e.unionMismatch.got, e.site)
+		}
+	} else if cause, ok := e.unionMismatch.causes[0].(*CannotConstrainError); ok && len(e.unionMismatch.causes) == 1 {
+		inner = cause.Span()
+	}
+	if inner != (ast.Span{}) && span.ContainsSpan(inner) {
+		return inner
+	}
+	return span
+}
 func (e *CannotConstrainError) Related() []ast.Span { return relatedOf(e.prov, e.Super) }
 
 func (e *FuncArityMismatchError) Span() ast.Span {
@@ -2716,15 +2751,43 @@ func (e *FuncKeptForStaticError) Message() string {
 		return fmt.Sprintf("%s %s, but %s has the type of a closure that borrows nothing; annotate %s with a function type to let it hold one that borrows",
 			source, holds, keeper, target)
 	}
-	if e.borrowed == "" {
-		return fmt.Sprintf("%s may hold borrows that do not live for 'static, but %s keeps it for 'static; pass a function that borrows nothing",
-			source, keeper)
+	holds := "may hold borrows that do not live for 'static"
+	if e.borrowed != "" {
+		holds = fmt.Sprintf("borrows `%s`", e.borrowed)
 	}
+	reason := keeper + " keeps it for 'static"
 	fix := "pass a function that borrows nothing"
-	if e.local {
+	if e.local && e.borrowed != "" {
 		fix += fmt.Sprintf(", or declare `%s` at module level", e.borrowed)
 	}
-	return fmt.Sprintf("%s borrows `%s`, but %s keeps it for 'static; %s", source, e.borrowed, keeper, fix)
+	if in := e.Super.ElidedIn; in != nil {
+		reason = elidedLifetimeReason(in)
+		fix += elidedLifetimeFix(in)
+	}
+	return fmt.Sprintf("%s %s, but %s; %s", source, holds, reason, fix)
+}
+
+// elidedLifetimeReason returns the clause saying that the function type or method `in` describes
+// is 'static because it is written with no lifetime.
+func elidedLifetimeReason(in *soltype.ElidedLifetime) string {
+	what := fmt.Sprintf("a function type in `%s`", in.Decl)
+	if in.Method != "" {
+		what = fmt.Sprintf("method `%s` of `%s`", in.Method, in.Decl)
+	}
+	return what + " has no lifetime, which means 'static there"
+}
+
+// elidedLifetimeFix returns the clause that suggests a lifetime parameter for the type alias
+// `in` names. It is "" for an interface, which cannot declare one.
+func elidedLifetimeFix(in *soltype.ElidedLifetime) string {
+	switch {
+	case !in.Alias:
+		return ""
+	case in.Method != "":
+		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `type %s<'a> = {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
+	default:
+		return fmt.Sprintf(", or give `%s` a lifetime parameter `'a` and write `'a fn (…) -> …`", in.Decl)
+	}
 }
 
 // LifetimeBinderNotSatisfiedError fires when a value is checked against a signature that
@@ -3492,7 +3555,18 @@ func (e *AsyncThrowsClauseError) Message() string {
 }
 
 func (e *CannotConstrainError) Message() string {
-	msg := fmt.Sprintf("cannot constrain %s <: %s", describe(shownOr(e.shownSub, e.Sub)), describe(shownOr(e.shownSuper, e.Super)))
+	sub, super := shownOr(e.shownSub, e.Sub), shownOr(e.shownSuper, e.Super)
+	msg, ok := describeMemberMismatch(e.wantMember, e.gotMember)
+	switch {
+	case ok:
+	case e.unionMismatch != nil:
+		msg = e.unionMismatch.message()
+	case e.isObjectUnion:
+		msg = fmt.Sprintf("cannot constrain %s <: %s",
+			soltype.PrintElided(sub, describeMaxDepth), soltype.PrintElided(super, describeMaxDepth))
+	default:
+		msg = fmt.Sprintf("cannot constrain %s <: %s", describe(sub), describe(super))
+	}
 	if e.commitUnion != nil {
 		// An earlier value committed the e.commitVar branch of e.commitUnion, pinning that
 		// var. This later use forces an incompatible bound onto the same var, so the
@@ -3501,6 +3575,54 @@ func (e *CannotConstrainError) Message() string {
 			describe(e.commitVar), describe(e.commitUnion), describe(e.Super))
 	}
 	return msg
+}
+
+// describeMemberMismatch renders how an object source fails the member want of an object target.
+// got is the member the source declares in its place, or nil when it declares none. For the
+// target `{(n: number) -> string}`:
+//
+//   - `{}` gives "object is missing a call signature".
+//   - `{new (n: number) -> string}` gives "object declares a construct signature, not a call
+//     signature".
+//
+// ok is false when want is nil. It is also false when both members are of one kind, since the
+// kind is then not what differs.
+func describeMemberMismatch(want, got soltype.ObjTypeElem) (msg string, ok bool) {
+	if want == nil {
+		return "", false
+	}
+	wantKind := memberKind(want)
+	if got == nil {
+		return "object is missing " + wantKind, true
+	}
+	gotKind := memberKind(got)
+	if gotKind == wantKind {
+		return "", false
+	}
+	if name := soltype.ObjElemName(want); name != "" {
+		return fmt.Sprintf("object declares member `%s` as %s, not %s", soltype.DisplayMemberName(name), gotKind, wantKind), true
+	}
+	return fmt.Sprintf("object declares %s, not %s", gotKind, wantKind), true
+}
+
+// memberKind names the kind of an object member with its article, such as "a method". Unlike
+// memberForm it leaves out the member's modifiers and receiver.
+func memberKind(elem soltype.ObjTypeElem) string {
+	switch elem.(type) {
+	case *soltype.PropertyElem:
+		return "a property"
+	case *soltype.MethodElem:
+		return "a method"
+	case *soltype.GetterElem:
+		return "a getter"
+	case *soltype.SetterElem:
+		return "a setter"
+	case *soltype.CallableElem:
+		return "a call signature"
+	case *soltype.ConstructorElem:
+		return "a construct signature"
+	}
+	return "a member"
 }
 
 func (e *FuncArityMismatchError) Message() string {
@@ -3562,6 +3684,13 @@ func (e *SpreadNotObjectError) Message() string {
 }
 
 func (e *MissingPropertyError) Message() string {
+	if e.found != nil {
+		if want, ok := e.Super.Prop(e.Name); ok {
+			if msg, ok := describeMemberMismatch(want, e.found); ok {
+				return msg
+			}
+		}
+	}
 	return "object is missing property: " + soltype.DisplayMemberName(e.Name)
 }
 

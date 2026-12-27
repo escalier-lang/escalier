@@ -1831,7 +1831,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 					if subCtor, has := sub.Constructor(); has {
 						errs = append(errs, c.constrain(overloadReadType(subCtor.Signatures), overloadReadType(superCtor.Signatures), seen, mutCtx)...)
 					} else {
-						errs = append(errs, &CannotConstrainError{Sub: sub, Super: sup})
+						errs = append(errs, missingSignature(sub, sup, superCtor))
 					}
 					continue
 				}
@@ -1854,7 +1854,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 							overloadReadType(superCall.Signatures),
 							seen, mutCtx)...)
 					} else {
-						errs = append(errs, &CannotConstrainError{Sub: sub, Super: sup})
+						errs = append(errs, missingSignature(sub, sup, superCall))
 					}
 					continue
 				}
@@ -1933,7 +1933,15 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 						continue
 					}
 					if !superProp.Optional {
-						errs = append(errs, &MissingPropertyError{Sub: sub, Super: sup, Name: superProp.Name})
+						// A method does not fill a property. Codegen binds the receiver of
+						// `obj.m` when `m` is typed as a method, so reading one through a
+						// property type would lose `this`. A field read reports the member as
+						// missing, since it asks for a value and not for a kind of member.
+						missing := &MissingPropertyError{Sub: sub, Super: sup, Name: superProp.Name}
+						if member, declared := sub.ReadMember(superProp.Name); declared && !fieldRead {
+							missing.found = member
+						}
+						errs = append(errs, missing)
 					}
 					continue
 				}
@@ -1982,13 +1990,14 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				for _, subElem := range sub.Elems {
 					// A class value carries an unnamed ConstructorElem and may carry static
 					// method, getter, and setter members. None is a named property, so none
-					// counts as an extra property against an exact target. Unifying properties
-					// with methods and accessors here is escalier-lang/escalier#864.
+					// counts as an extra property against an exact target.
 					subProp, ok := subElem.(*soltype.PropertyElem)
 					if !ok {
 						continue
 					}
-					if _, ok := sup.Prop(subProp.Name); ok {
+					// A method, getter, or setter of the super names the property too, and the
+					// depth loop checked the property against it.
+					if _, ok := sup.Member(subProp.Name); ok {
 						continue
 					}
 					if _, absorbed := c.indexSignatureFor(sup, c.memberKeyType(subProp.Name), seen); absorbed {
@@ -2042,7 +2051,12 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			if !ok {
 				return []SolverError{&CannotConstrainError{Sub: sub, Super: sup}}
 			}
-			return c.constrain(body, sup, seen, mutCtx)
+			errs := c.constrain(body, sup, seen, mutCtx)
+			// The projected body has no trace of what the instance's fields borrow, so a
+			// `C<'a>` stored as an interface would lose its 'a. This reads the bounds that
+			// comparing the members recorded, so it runs after them.
+			c.boundHiddenLifetimes(sub, body, sup)
+			return errs
 		}
 		// A ClassType against any other concrete falls through to the var arms below.
 	case *soltype.GeneratorType:
@@ -3198,8 +3212,8 @@ func memberReadContribution(obj *soltype.ObjectType, name string) (read soltype.
 // every key the sub carries must hold the signature's type, covariantly. Two kinds of key are left
 // to something else and skipped here:
 //
-//   - a key the super also declares as a property, which the depth loop has already checked against
-//     that declaration;
+//   - a key the super also declares as a named member, which the depth loop has already checked
+//     against that declaration;
 //   - a key outside this signature's key set, which a sibling signature over another key set covers.
 //
 // Inside a `mut` wrapper the keys are invariant and a readonly source cannot fill them. A method,
@@ -3211,7 +3225,7 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 	for _, subElem := range sub.Elems {
 		switch subElem := subElem.(type) {
 		case *soltype.PropertyElem:
-			if _, declared := sup.Prop(subElem.Name); declared {
+			if _, declared := sup.Member(subElem.Name); declared {
 				continue
 			}
 			if !c.condExtends(c.memberKeyType(subElem.Name), superIdx.Keys, seen) {
@@ -3242,8 +3256,9 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 // constrainObjMember checks a method, getter, or setter requirement on an object super
 // against the sub's same-named member by variance: a method by its receiver-stripped
 // callable signature (first arm; overload dispatch is E1), a getter covariantly, a setter
-// contravariantly. An accessor's throws position is covariant in both cases. A missing or
-// wrong-kind member fails.
+// contravariantly. An accessor's throws position is covariant in both cases. A property of the
+// sub fills any of the three when constrainPropIntoMember admits it. A missing member fails, and
+// so does one of any other kind.
 //
 // A setter requirement resolves the sub's setter half and every other requirement its
 // getter half, so a sub carrying an accessor pair satisfies both requirements whichever
@@ -3263,6 +3278,9 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return nil
 		}
 		return []SolverError{&MissingPropertyError{Sub: sub, Super: sup, Name: name}}
+	}
+	if prop, isProp := subElem.(*soltype.PropertyElem); isProp {
+		return c.constrainPropIntoMember(prop, superElem, sub, sup, seen, mutCtx)
 	}
 	switch se := superElem.(type) {
 	case *soltype.MethodElem:
@@ -3301,7 +3319,190 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			return append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
 		}
 	}
-	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup}}
+	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
+}
+
+// boundHiddenLifetimes bounds each borrow that an instance of ct holds and target does not
+// expose. target exposes a borrow when both of these hold:
+//
+//   - The return type of one of target's methods writes a lifetime the borrow outlives.
+//   - That lifetime is not DeclOwned, so the type of a value stored as target writes it too.
+//
+// For example, `Iterable<&'b T>` exposes what an `Array<&'a T>` holds. One method exposing the
+// borrow is enough for all of target's methods, since the lifetime is in the value's type.
+//
+// A borrow that is not exposed has to outlive the lifetime of every method target declares. A
+// method reads the instance it was called on, so it holds what the instance holds. A method with
+// no lifetime is 'static. A target with no methods bounds nothing, since only a method carries a
+// lifetime.
+//
+// The borrows are the ones ct's lifetime and type arguments write. A type argument that is still
+// a type variable contributes what its lower bounds hold. body is ct's projected members.
+//
+// Call this after constraining body into target, which records those bounds.
+func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
+	held := newHeldLifetimeCollector()
+	ct.Accept(held, soltype.Positive)
+	if len(held.lts) == 0 {
+		return
+	}
+	exposed := newHeldLifetimeCollector()
+	// passed gathers what body's methods return where target returns a class whose type
+	// arguments can carry a borrow.
+	passed := newHeldLifetimeCollector()
+	var slots []soltype.Lifetime
+	for _, elem := range target.Elems {
+		method, isMethod := elem.(*soltype.MethodElem)
+		if !isMethod {
+			continue
+		}
+		member, _ := body.ReadMember(method.Name)
+		filler, _ := member.(*soltype.MethodElem)
+		for _, sig := range method.Signatures {
+			sig.Ret.Accept(exposed, soltype.Positive)
+			// Comparing two instances of a class records nothing for a parameter only its
+			// `&mut self` methods use, as `Iterator<T>` uses T. The borrow is then read from
+			// the type arguments themselves.
+			if filler != nil && classArgsCarryBorrow(sig.Ret) {
+				for _, fill := range filler.Signatures {
+					fill.Ret.Accept(passed, soltype.Positive)
+				}
+			}
+			if sig.Lt == nil {
+				slots = append(slots, soltype.Static)
+			} else {
+				slots = append(slots, sig.Lt)
+			}
+		}
+	}
+	exposedLts, passedLts := set.FromSlice(exposed.lts), set.FromSlice(passed.lts)
+	for _, lt := range held.lts {
+		if passedLts.Contains(lt) || outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
+			continue
+		}
+		for _, slot := range slots {
+			c.constrainLt(lt, slot)
+		}
+	}
+}
+
+// classArgsCarryBorrow reports whether t is a class instance with a type argument that writes a
+// lifetime variable other than a DeclOwned one, or is a type variable, which can stand for a
+// borrow.
+func classArgsCarryBorrow(t soltype.Type) bool {
+	ct, isClass := t.(*soltype.ClassType)
+	if !isClass {
+		return false
+	}
+	for _, arg := range ct.TypeArgs {
+		if _, isVar := arg.(*soltype.TypeVarType); isVar {
+			return true
+		}
+		col := newHeldLifetimeCollector()
+		arg.Accept(col, soltype.Positive)
+		for _, lt := range col.lts {
+			if lv, isVar := lt.(*soltype.LifetimeVar); isVar && !lv.DeclOwned {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// outlivesAny reports whether lt is a variable in lts or has one among its upper bounds,
+// directly or through another variable. A DeclOwned variable counts as neither. visited holds the lifetimes already checked.
+func outlivesAny(lt soltype.Lifetime, lts, visited set.Set[soltype.Lifetime]) bool {
+	lv, isVar := lt.(*soltype.LifetimeVar)
+	if !isVar || lv.DeclOwned || visited.Contains(lt) {
+		return false
+	}
+	if lts.Contains(lt) {
+		return true
+	}
+	visited.Add(lt)
+	for _, ub := range lv.UpperBounds {
+		if outlivesAny(ub, lts, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldLifetimeCollector gathers the lifetimes inputLifetimeCollector does, and those in the lower
+// bounds of each type variable it reaches. vars holds the variables already entered.
+type heldLifetimeCollector struct {
+	inputLifetimeCollector
+	vars set.Set[*soltype.TypeVarType]
+}
+
+func newHeldLifetimeCollector() *heldLifetimeCollector {
+	return &heldLifetimeCollector{vars: set.NewSet[*soltype.TypeVarType]()}
+}
+
+func (c *heldLifetimeCollector) EnterType(t soltype.Type, pol soltype.Polarity) soltype.EnterResult {
+	if tv, isVar := t.(*soltype.TypeVarType); isVar && c.depth == 0 && !c.vars.Contains(tv) {
+		c.vars.Add(tv)
+		for _, b := range tv.LowerBounds {
+			b.Accept(c, pol)
+		}
+	}
+	return c.inputLifetimeCollector.EnterType(t, pol)
+}
+
+// constrainPropIntoMember checks the sub's property prop against a method, getter, or setter
+// requirement superElem, which names the same member. A property read or write raises nothing and
+// binds no receiver, so it meets whatever throws clause and receiver the requirement declares.
+//
+//   - A method is called through the property, so the property's type must be a function that
+//     covers every arm of the method.
+//   - A getter reads the property, so the property's type is checked covariantly. An optional
+//     property may read as `undefined`, which the getter's type must then admit.
+//   - A setter writes the property, so its parameter flows into the property's type. A readonly
+//     property fills no setter.
+func (c *Context) constrainPropIntoMember(
+	prop *soltype.PropertyElem, superElem soltype.ObjTypeElem, sub, sup *soltype.ObjectType, seen *seenPairs, mutCtx bool,
+) []SolverError {
+	switch se := superElem.(type) {
+	case *soltype.MethodElem:
+		if prop.Optional && !se.Optional {
+			return []SolverError{&OptionalPropertyError{Sub: sub, Super: sup, Name: prop.Name}}
+		}
+		if len(se.Signatures) > 0 {
+			return c.constrain(prop.Type, methodReadType(se), seen, mutCtx)
+		}
+	case *soltype.GetterElem:
+		errs := c.constrain(prop.Type, se.Type, seen, mutCtx)
+		if prop.Optional {
+			errs = append(errs, c.constrain(&soltype.UndefinedType{}, se.Type, seen, mutCtx)...)
+		}
+		return errs
+	case *soltype.SetterElem:
+		if prop.Readonly {
+			return []SolverError{&ReadonlyFieldSubtypeError{Field: prop.Name}}
+		}
+		return c.constrain(se.Param.Type, prop.Type, seen, mutCtx)
+	}
+	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: prop}}
+}
+
+// missingSignature returns the error for an object sub that lacks want, a call or construct
+// signature that sup requires. When sub carries the other signature and sup does not require
+// that one, the error names it as what sub declares instead.
+func missingSignature(sub, sup *soltype.ObjectType, want soltype.ObjTypeElem) *CannotConstrainError {
+	err := &CannotConstrainError{Sub: sub, Super: sup, wantMember: want}
+	switch want.(type) {
+	case *soltype.CallableElem:
+		ctor, has := sub.Constructor()
+		if _, required := sup.Constructor(); has && !required {
+			err.gotMember = ctor
+		}
+	case *soltype.ConstructorElem:
+		call, has := sub.Callable()
+		if _, required := sup.Callable(); has && !required {
+			err.gotMember = call
+		}
+	}
+	return err
 }
 
 // constrainGetterIntoProp checks the sub's getter g against the property requirement prop,
@@ -3511,6 +3712,8 @@ func callableView(ft *soltype.FuncType) *soltype.FuncType {
 		Inexact:        ft.Inexact,
 		TypeParams:     ft.TypeParams,
 		LifetimeParams: ft.LifetimeParams,
+		Lt:             ft.Lt,
+		ElidedIn:       ft.ElidedIn,
 	}
 }
 
