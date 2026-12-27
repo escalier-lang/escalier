@@ -38,8 +38,8 @@ type writtenLifetimes struct {
 
 // ltHolder is one part of a signature that writes a lifetime.
 type ltHolder struct {
-	// input names an input that holds the lifetime, quoted as `'b'`, or "the receiver". It
-	// is empty for an output.
+	// input names an input that holds the lifetime, quoted as `'b'`, or "the receiver", or
+	// "the bound of 'T'" for a type parameter. It is empty for an output.
 	input string
 	// output names an output that holds the lifetime, "the return type" or "the thrown
 	// type". It is empty for an input.
@@ -52,8 +52,8 @@ type ltHolder struct {
 }
 
 // snapshotWrittenLifetimes collects the lifetimes the written parts of sig hold, given the
-// resolved receiver, parameters, return type and throws type, and records the relations
-// among them. ret and throws are nil when sig leaves them out. It runs once the signature
+// resolved receiver, parameters, type parameters, return type and throws type, and records the
+// relations among them. ret and throws are nil when sig leaves them out. It runs once the signature
 // is resolved and before the body is walked. Lifetimes c.namedLifetimes binds that belong
 // to an enclosing class or function, as classLts and outerLts give them, are left out.
 func (c *checker) snapshotWrittenLifetimes(
@@ -61,6 +61,7 @@ func (c *checker) snapshotWrittenLifetimes(
 	recv *ast.MethodReceiver,
 	self *soltype.FuncParam,
 	params []*soltype.FuncParam,
+	typeParams []*soltype.TypeParam,
 	ret, throws soltype.Type,
 	outer set.Set[*soltype.LifetimeVar],
 ) *writtenLifetimes {
@@ -99,6 +100,13 @@ func (c *checker) snapshotWrittenLifetimes(
 		// The pattern `mut p` binds the name p.
 		name = strings.TrimPrefix(name, "mut ")
 		add(params[i].Type, ltHolder{input: "'" + name + "'", span: p.TypeAnn.Span()})
+	}
+	// A value of type T holds what T's bound writes.
+	for i, p := range ast.DistinctTypeParams(sig.TypeParams) {
+		if p.UpperBound == nil || i >= len(typeParams) || typeParams[i].UpperBound == nil {
+			continue
+		}
+		add(typeParams[i].UpperBound, ltHolder{input: "the bound of '" + p.Name + "'", span: p.UpperBound.Span()})
 	}
 	if sig.Return != nil && ret != nil {
 		add(ret, ltHolder{output: "the return type", span: sig.Return.Span()})
