@@ -1040,15 +1040,20 @@ func (c *Context) keysObject(t soltype.Type) (*soltype.ObjectType, bool) {
 }
 
 // maxUnwrapDepth caps how many type operators constrain may evaluate along one constraint path.
-// Almost every unwrap chain is a handful of steps and settles on its own. Three rules already close
-// the recursive ones: the reflexive shortcut settles a comparison between the same alias
-// instantiation, erasing the arguments of phantom parameters brings two instantiations that denote
-// one type under that shortcut, and the seen-set settles a comparison whose pairs repeat, which is
-// every regular recursive alias. What is left is a comparison between two instantiations of a
-// productive but non-regular alias whose parameter does reach the type it denotes,
-// `Nest<number> <: Nest<string>` for `type Nest<T> = {here: T, deeper: Nest<{b: T}>}`. That one
-// reaches a pair no earlier lap reached on every lap, so nothing closes it and the walk has no
-// finite answer to find. This budget stops it with an ExpansionLimitError.
+// Almost every unwrap chain is a handful of steps and settles on its own. Four rules already close
+// the recursive ones:
+//
+//   - The reflexive shortcut settles a comparison between the same alias instantiation.
+//   - Erasing the arguments of phantom parameters brings two instantiations that denote one type
+//     under that shortcut.
+//   - The seen-set settles a comparison whose pairs repeat, which is every regular recursive alias.
+//   - provesForEveryArgument settles a comparison that holds whatever the alias arguments are.
+//
+// What is left is a comparison between two instantiations of a productive but non-regular alias
+// whose parameter does reach the type it denotes, `Nest<number> <: Nest<string>` for
+// `type Nest<T> = {here: T, deeper: Nest<{b: T}>}`. That one reaches a pair no earlier lap reached
+// on every lap, so nothing closes it and the walk has no finite answer to find. This budget stops
+// it with an ExpansionLimitError.
 //
 // It is the constrain-side twin of the evaluator's maxExpandDepth and carries the same value, since
 // both bound expansion along a single path. It shares that budget's one false rejection too. An
@@ -1105,8 +1110,10 @@ func (c *Context) constrainUnwrapped(sub, super soltype.Type, seen *seenPairs, m
 
 // pushUnfoldingAlias records that ref is being unfolded, and popUnfoldingAlias clears the record.
 // A caller brackets the constraint its unfolding produced between the two, so the record describes
-// the current path. They are the alias twin of constrainUnwrapped's own depth count, and a caller
-// with an operand that is not an alias reference skips them entirely.
+// the current path. pushUnfoldingAlias returns whether it counted ref in growingUnfolds, and the
+// caller passes that to popUnfoldingAlias, so the count balances even if isGrowingAlias answers
+// differently in between. They are the alias twin of constrainUnwrapped's own depth count, and a
+// caller with an operand that is not an alias reference skips them entirely.
 //
 // evalTypeOperator reads the record to decide whether to hand constrain the alias's μ-knot in place
 // of its expansion. Substituting a knot at the first unfolding would work too, but it would put the
@@ -1115,24 +1122,32 @@ func (c *Context) constrainUnwrapped(sub, super soltype.Type, seen *seenPairs, m
 // `μX0.{a: "c", b: X0}` where it used to infer `H<{c: {c: number}}>`. A knot is only ever needed to
 // close a cycle, and a cycle takes at least two unfoldings, so waiting for the second one keeps the
 // alias name on everything the first one produces.
-func (c *Context) pushUnfoldingAlias(ref *soltype.AliasType) {
+func (c *Context) pushUnfoldingAlias(ref *soltype.AliasType) (growing bool) {
 	if c.unfoldingAliases == nil {
 		c.unfoldingAliases = map[string]int{}
 	}
 	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
 		c.copyingUnfolds++
 	}
+	growing = c.isGrowingAlias(ref.Name)
+	if growing {
+		c.growingUnfolds++
+	}
 	c.unfoldingAliases[ref.Name]++
+	return growing
 }
 
 // popUnfoldingAlias drops one unfolding of ref, removing the entry once the last one is done so the
 // map holds only the aliases the current path is inside.
-func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
+func (c *Context) popUnfoldingAlias(ref *soltype.AliasType, growing bool) {
 	if c.unfoldingAliases[ref.Name]--; c.unfoldingAliases[ref.Name] == 0 {
 		delete(c.unfoldingAliases, ref.Name)
 	}
 	if isGenericRef(ref) || c.unfoldingAliases[ref.Name] > 0 {
 		c.copyingUnfolds--
+	}
+	if growing {
+		c.growingUnfolds--
 	}
 }
 
@@ -1331,6 +1346,24 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		}
 	}
 
+	// Two recursive aliases whose arguments grow never repeat a pair, so unfolding them here would run
+	// to the unwrap budget. Inside a proof, every such goal is restated about placeholders, which is
+	// what makes it repeat. One that cannot be restated would keep growing, so the proof ends there.
+	// The caller discards that error and compares the types as written. See growing.go.
+	if c.generalizing {
+		if c.comparesGrowingAliases(sub, super) {
+			goalSub, goalSuper, ok := c.generalizeGoal(sub, super, seen)
+			if !ok {
+				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
+			}
+			if goalSub != sub || goalSuper != super {
+				return c.constrain(goalSub, goalSuper, seen, mutCtx)
+			}
+		}
+	} else if c.provesForEveryArgument(sub, super, mutCtx) {
+		return nil
+	}
+
 	// An alias, a `typeof` query, a `keyof`, an indexed access `T[K]`, and a conditional are
 	// transparent for checking: evaluate the outermost operator to the type it stands for and
 	// recurse, so the constraint runs on that while the stored residual keeps its name. This sits
@@ -1352,8 +1385,8 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				return c.cutOffUnwrap(sub, super)
 			}
 			if ref, isAlias := sub.(*soltype.AliasType); isAlias {
-				c.pushUnfoldingAlias(ref)
-				defer c.popUnfoldingAlias(ref)
+				growing := c.pushUnfoldingAlias(ref)
+				defer c.popUnfoldingAlias(ref, growing)
 			}
 			return c.constrainUnwrapped(evaluated, super, seen, mutCtx)
 		}
@@ -1367,8 +1400,8 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				return c.cutOffUnwrap(sub, super)
 			}
 			if ref, isAlias := super.(*soltype.AliasType); isAlias {
-				c.pushUnfoldingAlias(ref)
-				defer c.popUnfoldingAlias(ref)
+				growing := c.pushUnfoldingAlias(ref)
+				defer c.popUnfoldingAlias(ref, growing)
 				// An alias that names a category of types reads better in a failure than
 				// the union it expands to. `cannot constrain object <: ValueType` says what
 				// went wrong where the eight-member union would not.

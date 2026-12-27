@@ -552,8 +552,9 @@ func TestConstrainRecursiveSeenSetCloses(t *testing.T) {
 
 // TestConstrainRecursiveAliasThroughUnion covers comparisons between recursive aliases whose
 // recursive reference sits in a union. The rows with no error, and the rows with only a type
-// mismatch, close on a repeated pair. The rows naming the expansion limit have no pair that
-// repeats, and they assert that the comparison stops even though it branches at every lap.
+// mismatch, close on a repeated pair or on a proof that covers every argument. The rows naming the
+// expansion limit have no pair that repeats, and they assert that the comparison stops even though
+// it branches at every lap.
 func TestConstrainRecursiveAliasThroughUnion(t *testing.T) {
 	const cutOff = " reached the limit of 200 type-operator expansions and was cut off; either the " +
 		"two sides recurse without ever repeating a pair the check can close on, or their alias " +
@@ -635,6 +636,118 @@ func TestConstrainRecursiveAliasThroughUnion(t *testing.T) {
 				type A<T> = {tag: "a", v: T, next: A<{v: T}> | B}
 				type B = {tag: "b"}
 				declare val s: S<number>
+				val r: A<number> | B = s
+			`,
+		},
+		{
+			name: "a growing argument in two mutually recursive aliases",
+			src: `
+				type S1<T> = {v: T, next: S2<{v: T}> | null}
+				type S2<T> = {w: T, next: S1<[T]> | null}
+				type A1<T> = {v: T, next: A2<{v: T}> | null}
+				type A2<T> = {w: T, next: A1<[T]> | null}
+				declare val s: S1<number>
+				val r: A1<number> = s
+			`,
+		},
+		{
+			name: "a growing argument in a tuple alias",
+			src: `
+				type S<T> = [T, S<[T]> | null]
+				type A<T> = [T, A<[T]> | null]
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+		},
+		{
+			name: "a growing argument that is a type parameter of the enclosing function",
+			src: `
+				type S<T> = {v: T, next: S<{v: T}> | null}
+				type A<T> = {v: T, next: A<{v: T}> | null}
+				fn f<T>(s: S<T>) -> A<T> { return s }
+			`,
+		},
+		{
+			name: "two growing arguments that swap places",
+			src: `
+				type S<T, U> = {t: T, u: U, next: S<{v: U}, T> | null}
+				type A<T, U> = {t: T, u: U, next: A<{v: U}, T> | null}
+				declare val s: S<number, string>
+				val r: A<number, string> = s
+			`,
+		},
+		{
+			name: "two growing arguments in the wrong order",
+			src: `
+				type S<T, U> = {t: T, u: U, next: S<{v: U}, T> | null}
+				type A<T, U> = {t: T, u: U, next: A<{v: U}, T> | null}
+				declare val s: S<number, string>
+				val r: A<string, number> = s
+			`,
+			want: []string{
+				"cannot constrain number <: string",
+				"cannot constrain string <: number",
+				"comparing object with A<{v: number}, string> | null" + cutOff,
+			},
+		},
+		{
+			name: "a member that differs only below the first level",
+			src: `
+				type S<T> = {v: T, next: S<{v: T}> | null}
+				type A<T> = {v: T, next: A<{w: T}> | null}
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+			want: []string{"cannot constrain object <: A<{w: number}> | null"},
+		},
+		{
+			name: "a conditional that reads the growing argument",
+			src: `
+				type S<T> = {v: T, k: if T : number { "n" } else { "o" }, next: S<{v: T}> | null}
+				type A<T> = {v: T, k: "n", next: A<{v: T}> | null}
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+			want: []string{"cannot constrain object <: A<{v: number}> | null"},
+		},
+		{
+			name: "a growing argument that a parameter accepts more than",
+			src: `
+				type S<T> = {f: fn (x: T | string) -> number, next: S<{v: T}> | null}
+				type A<T> = {f: fn (x: T) -> number, next: A<{v: T}> | null}
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+		},
+		{
+			name: "a growing argument that a parameter accepts less than",
+			src: `
+				type S<T> = {f: fn (x: T) -> number, next: S<{v: T}> | null}
+				type A<T> = {f: fn (x: T | string) -> number, next: A<{v: T}> | null}
+				declare val s: S<number>
+				val r: A<number> = s
+			`,
+			want: []string{"cannot constrain string <: number", "cannot constrain object <: A<{v: number}> | null"},
+		},
+		{
+			name: "a mismatch in the second of two mutually recursive aliases",
+			src: `
+				type S1<T> = {v: T, next: S2<{v: T}> | null}
+				type S2<T> = {w: number, next: S1<[T]> | null}
+				type A1<T> = {v: T, next: A2<{v: T}> | null}
+				type A2<T> = {w: string, next: A1<[T]> | null}
+				declare val s: S1<number>
+				val r: A1<number> = s
+			`,
+			want: []string{"cannot constrain object <: A2<{v: number}> | null"},
+		},
+		{
+			name: "a growing argument whose two sides are related but not equal",
+			src: `
+				type S<T> = {tag: "a", v: T, next: S<{v: T}>}
+				type A<T> = {tag: "a", v: T, next: A<{v: T}> | B}
+				type B = {tag: "b"}
+				declare val s: S<5>
 				val r: A<number> | B = s
 			`,
 			want: []string{"comparing object with A<number> | B" + cutOff},

@@ -175,6 +175,19 @@ type Context struct {
 	// layer may have copied the body in between. constraintOperandKey reads the count.
 	copyingUnfolds int
 
+	// growingUnfolds counts the unfoldings on the current path whose alias isGrowingAlias accepts.
+	growingUnfolds int
+
+	// growingAliases memoizes isGrowingAlias per alias name.
+	growingAliases map[string]bool
+
+	// generalizing is true while provesForEveryArgument runs its proof. constrain then replaces the
+	// arguments of a comparison between growing aliases with placeholders. See growing.go.
+	generalizing bool
+
+	// argPlaceholders holds the skolems argPlaceholder has minted, in index order.
+	argPlaceholders []*soltype.SkolemType
+
 	// knotting is true while a level of some alias's unfolding is being walked for the regular-tree
 	// check. That walk reduces the level's residual operators, and a reduction can re-enter
 	// constrain, which would ask for a knot again and start a second walk inside the first. The flag
@@ -460,12 +473,14 @@ func (c *Context) forgetKeyPrefix(prefix string) {
 		if strings.HasPrefix(name, prefix) {
 			delete(c.classes, name)
 			delete(c.uniformKnots, name)
+			delete(c.growingAliases, name)
 		}
 	}
 	for name := range c.aliases {
 		if strings.HasPrefix(name, prefix) {
 			delete(c.aliases, name)
 			delete(c.uniformKnots, name)
+			delete(c.growingAliases, name)
 		}
 	}
 	// An interned alias reference keys on its rendered form, which spells the alias
