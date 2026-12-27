@@ -528,8 +528,11 @@ func (w *literalWidener) widenClassArgs(ct *soltype.ClassType) soltype.Type {
 	for i, arg := range ct.TypeArgs {
 		widened := arg
 		switch {
-		case def.varianceAt(i, w.mode.mutable) == Contravariant:
-		case w.mode.mutable && def.varianceAt(i, true) == Invariant:
+		case def.varianceAt(i, viewOf(w.mode.mutable)) == Contravariant:
+		case !w.mode.mutable && def.varianceAt(i, immutView) == Contravariant:
+			// A `&self` method takes the argument in, so an instance made for the literal does not
+			// accept every value of the widened type.
+		case w.mode.mutable && def.varianceAt(i, mutView) == Invariant:
 			widened = w.widenSlot(arg, true, true)
 		default:
 			widened = w.widenSlot(arg, false, false)

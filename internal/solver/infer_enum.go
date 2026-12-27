@@ -114,10 +114,11 @@ func (c *checker) preBindEnum(scope *Scope, lvl int, decl *ast.EnumDecl, ns stri
 		vname := qname + "." + variant.Name.Name
 		vt := &soltype.ClassType{Name: vname, TypeArgs: typeArgs, Final: true, Variant: true}
 		c.ctx.registerClass(vname, &ClassDef{
-			TypeParams:  typeParams,
-			Arity:       arityOfParams(typeParams),
-			Variance:    make([]Variance, len(typeParams)),
-			MutVariance: make([]Variance, len(typeParams)),
+			TypeParams:    typeParams,
+			Arity:         arityOfParams(typeParams),
+			Variance:      make([]Variance, len(typeParams)),
+			OwnedVariance: make([]Variance, len(typeParams)),
+			MutVariance:   make([]Variance, len(typeParams)),
 			// A variant's Invariant vectors are final, so a class holding one measures
 			// against them rather than waiting on a measurement that never comes.
 			varianceMeasured: true,

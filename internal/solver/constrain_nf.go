@@ -206,8 +206,22 @@ func (c *Context) constrainImplied(
 	}
 	// The last pair's diagnostics are the ones a caller that reports the
 	// decomposition surfaces; the union-super rule replaces them with one
-	// union-level diagnostic instead.
+	// union-level diagnostic instead. A pair of instances of one class is reported
+	// ahead of it, since its diagnostics name the argument that differs.
+	if i := slices.IndexFunc(pairs, sameClassPair); i >= 0 {
+		return nfDecision{errs: trialErrs[i]}
+	}
 	return nfDecision{errs: trialErrs[len(trialErrs)-1]}
+}
+
+// sameClassPair reports whether both sides of p are instances of one class. An
+// `ArrayIterator<number>` is an `Iterator<number>` met with an object type, so checking it
+// against `Iterator<string>` has such a pair, which fails with `cannot constrain number <:
+// string`.
+func sameClassPair(p nfPair) bool {
+	sub, subOk := p.sub.(*soltype.ClassType)
+	super, superOk := p.super.(*soltype.ClassType)
+	return subOk && superOk && sub.Name == super.Name
 }
 
 // maxDecomposedArms caps how many arrow atoms decideArrows weighs. It tries every

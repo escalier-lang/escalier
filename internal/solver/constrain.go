@@ -1043,6 +1043,25 @@ func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
 	}
 }
 
+// constrainPointee asserts sub <: super for what two borrows point to, where mut says
+// whether the target borrow is mutable.
+//
+// Two class instances behind an immutable borrow are compared by the members an immutable
+// borrow reaches, whether each is written directly or through an alias. Any other pair goes
+// through constrain. An instance nested in one, such as the `Iterator<number>` in
+// `&{it: Iterator<number>}`, is therefore compared as an owned one, which is at least as
+// strict.
+func (c *Context) constrainPointee(sub, super soltype.Type, seen *seenPairs, mut bool) []SolverError {
+	if !mut {
+		subClass, subOk := c.peelTransparent(unwrapSelf(sub)).(*soltype.ClassType)
+		superClass, superOk := c.peelTransparent(unwrapSelf(super)).(*soltype.ClassType)
+		if subOk && superOk {
+			return c.constrainNominal(subClass, superClass, seen, immutView)
+		}
+	}
+	return c.constrain(sub, super, seen, mut)
+}
+
 // constrain asserts sub <: super. mutCtx (PR 14) is the deep-mut context flag: true
 // inside a mutable borrow's inner, where the object/tuple arms treat each named
 // field as invariant rather than covariant. The RefType arm sets it from the target
@@ -2005,9 +2024,10 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// Nominal: identical name with a per-position argument check, or sub reaches
 			// sup transitively through the declared extends graph. The mut-context flag
 			// selects the variance vector each argument is dispatched by, so a mutable
-			// borrow pins the arguments a write through it can reach and leaves the rest at
-			// their immutable-view variance.
-			return c.constrainNominal(sub, sup, seen, mutCtx)
+			// borrow pins the arguments a write through it can reach. An instance outside a
+			// mutable borrow is compared as an owned one. The RefType arm below compares two
+			// immutable borrows of an instance itself.
+			return c.constrainNominal(sub, sup, seen, viewOf(mutCtx))
 		case *soltype.ObjectType:
 			// Target-dispatched (m4 plan forward note): a class instance satisfies a
 			// structural object target when the target is inexact, or when the class is
@@ -2069,7 +2089,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			//    The flag passes `sup.Mut`, equivalent to `sub.Mut && sup.Mut`: the check
 			//    above already returned for `!sub.Mut && sup.Mut`, so reaching here with
 			//    sup.Mut implies sub.Mut. If that gate is ever weakened, re-gate the flag.
-			errs := c.constrain(sub.Inner, sup.Inner, seen, sup.Mut)
+			errs := c.constrainPointee(sub.Inner, sup.Inner, seen, sup.Mut)
 			// The arms above only reach the write view when both inners are the same
 			// object/tuple kind. Any other inner — a type variable, or two mismatched
 			// kinds — needs the whole reverse constraint to stay invariant.
@@ -3258,7 +3278,14 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 		}
 		// Compares only the first arm of each overload set; full overload-set
 		// reconciliation is escalier-lang/escalier#865.
-		return c.constrain(callableView(sm.Signatures[0]), callableView(se.Signatures[0]), seen, mutCtx)
+		//
+		// Every run shares the standard library's declarations, so a comparison records its
+		// lifetime bounds on copies of theirs. Checking a `Promise<number>` against
+		// `PromiseLike<number>` relates the callback lifetimes of the two `then` methods.
+		subSig, _ := c.copyLoadedLifetimes(sm.Signatures[0])
+		superSig, copies := c.copyLoadedLifetimes(se.Signatures[0])
+		c.queueLoadedLifetimeCheck(se.Signatures[0], copies)
+		return c.constrain(callableView(subSig), callableView(superSig), seen, mutCtx)
 	case *soltype.GetterElem:
 		if sg, ok := subElem.(*soltype.GetterElem); ok {
 			errs := c.constrain(sg.Type, se.Type, seen, mutCtx) // covariant read
