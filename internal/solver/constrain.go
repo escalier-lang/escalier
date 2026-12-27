@@ -362,12 +362,14 @@ type constraintKey struct {
 // that swallows errors has to clone too.
 //
 // reps maps the qualified rendering of a structural type to the types with that rendering that
-// stand for their structurally equal copies. See structuralRep.
+// stand for their structurally equal copies. repOf maps a type already looked up to its
+// representative, so each type is rendered once per derivation. See structuralRep.
 type seenPairs struct {
 	assumed map[constraintKey]int
 	decided set.Set[constraintKey]
 	failed  set.Set[constraintKey]
 	reps    map[string][]soltype.Type
+	repOf   map[soltype.Type]soltype.Type
 }
 
 func newSeenPairs() *seenPairs {
@@ -376,6 +378,7 @@ func newSeenPairs() *seenPairs {
 		decided: set.NewSet[constraintKey](),
 		failed:  set.NewSet[constraintKey](),
 		reps:    map[string][]soltype.Type{},
+		repOf:   map[soltype.Type]soltype.Type{},
 	}
 }
 
@@ -383,14 +386,15 @@ func newSeenPairs() *seenPairs {
 // discard. The assumptions and the verdicts are copied, for different reasons. The clone's
 // assumptions have to include the path the caller is already on, or the trial would re-derive a
 // recursion the caller had closed. The clone's verdicts have to be dropped when the trial ends,
-// because a discarded trial's bound mutations are rolled back with it. The clone shares reps,
-// which records no verdict.
+// because a discarded trial's bound mutations are rolled back with it. The clone shares reps and
+// repOf, which record no verdict.
 func (s *seenPairs) Clone() *seenPairs {
 	return &seenPairs{
 		assumed: maps.Clone(s.assumed),
 		decided: s.decided.Clone(),
 		failed:  s.failed.Clone(),
 		reps:    s.reps,
+		repOf:   s.repOf,
 	}
 }
 
@@ -428,14 +432,19 @@ func (c *Context) constraintOperandKey(t soltype.Type, seen *seenPairs) soltype.
 // internAlias ignores them. The rendering only selects candidates and equalType decides, so two
 // distinct types that render alike keep separate representatives.
 func (c *Context) structuralRep(t soltype.Type, seen *seenPairs) soltype.Type {
+	if rep, ok := seen.repOf[t]; ok {
+		return rep
+	}
 	erased := c.erasePhantomArgs(t)
 	rendered := soltype.PrintQualified(erased)
 	for _, rep := range seen.reps[rendered] {
 		if equalType(rep, erased) {
+			seen.repOf[t] = rep
 			return rep
 		}
 	}
 	seen.reps[rendered] = append(seen.reps[rendered], erased)
+	seen.repOf[t] = erased
 	return erased
 }
 
@@ -1058,18 +1067,25 @@ const maxUnwrapDepth = 200
 const maxUnwrapCutoffs = 10
 
 // refuseUnwrap reports whether constrain must stop with an ExpansionLimitError rather than
-// evaluate the type operator t. It refuses in two cases:
+// evaluate the type operator t. A caller that stops returns cutOffUnwrap's error. It refuses in two
+// cases:
 //
 //   - The path has already evaluated maxUnwrapDepth operators.
 //   - The derivation has been cut off maxUnwrapCutoffs times, and t is an alias the path is
 //     already unfolding. An alias the path is not inside still unfolds.
 func (c *Context) refuseUnwrap(t soltype.Type) bool {
 	if c.unwrapDepth >= maxUnwrapDepth {
-		c.unwrapCutoffs++
 		return true
 	}
 	ref, isAlias := t.(*soltype.AliasType)
 	return isAlias && c.unwrapCutoffs >= maxUnwrapCutoffs && c.unfoldingAliases[ref.Name] > 0
+}
+
+// cutOffUnwrap counts one cutoff against maxUnwrapCutoffs and returns the ExpansionLimitError that
+// reports it for sub <: super.
+func (c *Context) cutOffUnwrap(sub, super soltype.Type) []SolverError {
+	c.unwrapCutoffs++
+	return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
 }
 
 // constrainUnwrapped recurses on a constraint after evalTypeOperator replaced one side with the
@@ -1333,7 +1349,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				return reduceErrs
 			}
 			if c.refuseUnwrap(sub) {
-				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
+				return c.cutOffUnwrap(sub, super)
 			}
 			if ref, isAlias := sub.(*soltype.AliasType); isAlias {
 				c.pushUnfoldingAlias(ref)
@@ -1348,7 +1364,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 				return reduceErrs
 			}
 			if c.refuseUnwrap(super) {
-				return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
+				return c.cutOffUnwrap(sub, super)
 			}
 			if ref, isAlias := super.(*soltype.AliasType); isAlias {
 				c.pushUnfoldingAlias(ref)
@@ -1412,7 +1428,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 		if _, superIsVar := super.(*soltype.TypeVarType); !superIsVar && !c.containsResidualOp(super) {
 			if bound, ok := c.residualUpperBound(sub, seen); ok {
 				if c.refuseUnwrap(sub) {
-					return []SolverError{&ExpansionLimitError{Sub: sub, Super: super}}
+					return c.cutOffUnwrap(sub, super)
 				}
 				return c.constrainUnwrapped(bound, super, seen, mutCtx)
 			}
