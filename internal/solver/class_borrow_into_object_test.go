@@ -49,39 +49,39 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			n(&self) -> number { return self.p.x },
 		}
 	`
-	const iface = `
-		interface I { m(&self) -> number }
-	`
-	const kept = "the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"StoredThroughAnInterface": {
-			src: holder + iface + `
+			src: holder + `
+				interface I { m(&self) -> number }
 				declare var sink: I
 				fn f(p: &{x: number}) -> undefined { sink = Holder(p) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AStaticBorrow": {
-			src: holder + iface + `
+			src: holder + `
+				interface I { m(&self) -> number }
 				declare var sink: I
 				fn f(p: &'static {x: number}) -> undefined { sink = Holder(p) }
 			`,
 		},
 		"ReturnedAsAnInterface": {
-			src: holder + iface + `
+			src: holder + `
+				interface I { m(&self) -> number }
 				fn f(p: &{x: number}) -> I { return Holder(p) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInterface": {
-			src: holder + iface + `
+			src: holder + `
+				interface I { m(&self) -> number }
 				declare fn take(t: &I) -> number
 				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInlineType": {
 			src: holder + `
@@ -90,7 +90,8 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			`,
 		},
 		"ALocalWrittenAfterTheStore": {
-			src: holder + iface + `
+			src: holder + `
+				interface I { m(&self) -> number }
 				declare var sink: I
 				fn f() -> number {
 					val mut o = {x: 1}
@@ -102,11 +103,12 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			want: []string{"cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ABorrowInATypeArgument": {
-			src: box + iface + `
+			src: box + `
+				interface I { m(&self) -> number }
 				declare var sink: I
 				fn f(p: &{x: number}) -> undefined { sink = Box(p) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The interface's type argument shows the borrow, so the call does not hide it.
 		"ABorrowTheInterfaceShows": {
@@ -126,7 +128,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare fn take(t: Get<&{x: number}>) -> number
 				fn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
 		// of `sink` does not show it.
@@ -136,7 +138,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: P
 				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AMethodThatReturnsTheBorrowInAClass": {
 			src: peeker + `
@@ -144,10 +146,11 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: P
 				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
 			`,
-			want: []string{kept},
+			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AnOwnedTypeArgument": {
-			src: box + iface + `
+			src: box + `
+				interface I { m(&self) -> number }
 				declare var sink: I
 				fn f(n: number) -> undefined { sink = Box(n) }
 			`,
