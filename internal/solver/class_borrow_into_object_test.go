@@ -59,7 +59,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: I
 				fn f(p: &{x: number}) -> undefined { sink = Holder(p) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AStaticBorrow": {
 			src: holder + `
@@ -73,7 +73,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				interface I { m(&self) -> number }
 				fn f(p: &{x: number}) -> I { return Holder(p) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"9:13-9:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInterface": {
 			src: holder + `
@@ -81,7 +81,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare fn take(t: &I) -> number
 				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInlineType": {
 			src: holder + `
@@ -100,7 +100,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 					return sink.m()
 				}
 			`,
-			want: []string{"cannot assign to 'o.x' while it is borrowed as immutable"},
+			want: []string{"13:6-13:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ABorrowInATypeArgument": {
 			src: box + `
@@ -108,7 +108,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: I
 				fn f(p: &{x: number}) -> undefined { sink = Box(p) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The interface's type argument shows the borrow, so the call does not hide it.
 		"ABorrowTheInterfaceShows": {
@@ -128,7 +128,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare fn take(t: Get<&{x: number}>) -> number
 				fn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"19:13-19:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
 		// of `sink` does not show it.
@@ -138,7 +138,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: P
 				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"28:13-28:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AMethodThatReturnsTheBorrowInAClass": {
 			src: peeker + `
@@ -146,7 +146,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare var sink: P
 				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
 			`,
-			want: []string{"the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"28:13-28:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AnOwnedTypeArgument": {
 			src: box + `
@@ -159,7 +159,7 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			_, _, errs := inferSource(t, tt.src)
-			require.Equal(t, append([]string{}, tt.want...), errorMessagesOf(errs))
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
 		})
 	}
 }
