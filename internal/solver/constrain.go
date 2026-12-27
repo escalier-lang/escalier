@@ -1043,6 +1043,25 @@ func (c *Context) popUnfoldingAlias(ref *soltype.AliasType) {
 	}
 }
 
+// constrainPointee asserts sub <: super for what two borrows point to, where mut says
+// whether the target borrow is mutable.
+//
+// Two class instances behind an immutable borrow are compared by the members an immutable
+// borrow reaches, whether each is written directly or through an alias. Any other pair goes
+// through constrain. An instance nested in one, such as the `Iterator<number>` in
+// `&{it: Iterator<number>}`, is therefore compared as an owned one, which is at least as
+// strict.
+func (c *Context) constrainPointee(sub, super soltype.Type, seen *seenPairs, mut bool) []SolverError {
+	if !mut {
+		subClass, subOk := c.peelTransparent(unwrapSelf(sub)).(*soltype.ClassType)
+		superClass, superOk := c.peelTransparent(unwrapSelf(super)).(*soltype.ClassType)
+		if subOk && superOk {
+			return c.constrainNominal(subClass, superClass, seen, immutView)
+		}
+	}
+	return c.constrain(sub, super, seen, mut)
+}
+
 // constrain asserts sub <: super. mutCtx (PR 14) is the deep-mut context flag: true
 // inside a mutable borrow's inner, where the object/tuple arms treat each named
 // field as invariant rather than covariant. The RefType arm sets it from the target
@@ -2014,9 +2033,10 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// Nominal: identical name with a per-position argument check, or sub reaches
 			// sup transitively through the declared extends graph. The mut-context flag
 			// selects the variance vector each argument is dispatched by, so a mutable
-			// borrow pins the arguments a write through it can reach and leaves the rest at
-			// their immutable-view variance.
-			return c.constrainNominal(sub, sup, seen, mutCtx)
+			// borrow pins the arguments a write through it can reach. An instance outside a
+			// mutable borrow is compared as an owned one. The RefType arm below compares two
+			// immutable borrows of an instance itself.
+			return c.constrainNominal(sub, sup, seen, viewOf(mutCtx))
 		case *soltype.ObjectType:
 			// Target-dispatched (m4 plan forward note): a class instance satisfies a
 			// structural object target when the target is inexact, or when the class is
@@ -2035,7 +2055,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			// The projected body has no trace of what the instance's fields borrow, so a
 			// `C<'a>` stored as an interface would lose its 'a. This reads the bounds that
 			// comparing the members recorded, so it runs after them.
-			c.boundHiddenLifetimes(sub, body, sup)
+			c.boundHiddenLifetimes(sub, sup)
 			return errs
 		}
 		// A ClassType against any other concrete falls through to the var arms below.
@@ -2083,7 +2103,7 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 			//    The flag passes `sup.Mut`, equivalent to `sub.Mut && sup.Mut`: the check
 			//    above already returned for `!sub.Mut && sup.Mut`, so reaching here with
 			//    sup.Mut implies sub.Mut. If that gate is ever weakened, re-gate the flag.
-			errs := c.constrain(sub.Inner, sup.Inner, seen, sup.Mut)
+			errs := c.constrainPointee(sub.Inner, sup.Inner, seen, sup.Mut)
 			// The arms above only reach the write view when both inners are the same
 			// object/tuple kind. Any other inner — a type variable, or two mismatched
 			// kinds — needs the whole reverse constraint to stay invariant.
@@ -3276,7 +3296,14 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 		}
 		// Compares only the first arm of each overload set; full overload-set
 		// reconciliation is escalier-lang/escalier#865.
-		return c.constrain(callableView(sm.Signatures[0]), callableView(se.Signatures[0]), seen, mutCtx)
+		//
+		// Every run shares the standard library's declarations, so a comparison records its
+		// lifetime bounds on copies of theirs. Checking a `Promise<number>` against
+		// `PromiseLike<number>` relates the callback lifetimes of the two `then` methods.
+		subSig, _ := c.copyLoadedLifetimes(sm.Signatures[0])
+		superSig, copies := c.copyLoadedLifetimes(se.Signatures[0])
+		c.queueLoadedLifetimeCheck(se.Signatures[0], copies)
+		return c.constrain(callableView(subSig), callableView(superSig), seen, mutCtx)
 	case *soltype.GetterElem:
 		if sg, ok := subElem.(*soltype.GetterElem); ok {
 			errs := c.constrain(sg.Type, se.Type, seen, mutCtx) // covariant read
@@ -3310,37 +3337,24 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 // lifetime.
 //
 // The borrows are the ones ct's lifetime and type arguments write. A type argument that is still
-// a type variable contributes what its lower bounds hold. body is ct's projected members.
+// a type variable contributes what its lower bounds hold.
 //
-// Call this after constraining body into target, which records those bounds.
-func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *soltype.ObjectType) {
+// Call this after constraining ct's projected members into target, which records those bounds.
+func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, target *soltype.ObjectType) {
 	held := newHeldLifetimeCollector()
 	ct.Accept(held, soltype.Positive)
 	if len(held.lts) == 0 {
 		return
 	}
 	exposed := newHeldLifetimeCollector()
-	// passed gathers what body's methods return where target returns a class whose type
-	// arguments can carry a borrow.
-	passed := newHeldLifetimeCollector()
 	var slots []soltype.Lifetime
 	for _, elem := range target.Elems {
 		method, isMethod := elem.(*soltype.MethodElem)
 		if !isMethod {
 			continue
 		}
-		member, _ := body.ReadMember(method.Name)
-		filler, _ := member.(*soltype.MethodElem)
 		for _, sig := range method.Signatures {
 			sig.Ret.Accept(exposed, soltype.Positive)
-			// Comparing two instances of a class records nothing for a parameter only its
-			// `&mut self` methods use, as `Iterator<T>` uses T. The borrow is then read from
-			// the type arguments themselves.
-			if filler != nil && classArgsCarryBorrow(sig.Ret) {
-				for _, fill := range filler.Signatures {
-					fill.Ret.Accept(passed, soltype.Positive)
-				}
-			}
 			if sig.Lt == nil {
 				slots = append(slots, soltype.Static)
 			} else {
@@ -3348,38 +3362,15 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 			}
 		}
 	}
-	exposedLts, passedLts := set.FromSlice(exposed.lts), set.FromSlice(passed.lts)
+	exposedLts := set.FromSlice(exposed.lts)
 	for _, lt := range held.lts {
-		if passedLts.Contains(lt) || outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
+		if outlivesAny(lt, exposedLts, set.NewSet[soltype.Lifetime]()) {
 			continue
 		}
 		for _, slot := range slots {
 			c.constrainLt(lt, slot)
 		}
 	}
-}
-
-// classArgsCarryBorrow reports whether t is a class instance with a type argument that writes a
-// lifetime variable other than a DeclOwned one, or is a type variable, which can stand for a
-// borrow.
-func classArgsCarryBorrow(t soltype.Type) bool {
-	ct, isClass := t.(*soltype.ClassType)
-	if !isClass {
-		return false
-	}
-	for _, arg := range ct.TypeArgs {
-		if _, isVar := arg.(*soltype.TypeVarType); isVar {
-			return true
-		}
-		col := newHeldLifetimeCollector()
-		arg.Accept(col, soltype.Positive)
-		for _, lt := range col.lts {
-			if lv, isVar := lt.(*soltype.LifetimeVar); isVar && !lv.DeclOwned {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // outlivesAny reports whether lt is a variable in lts or has one among its upper bounds,

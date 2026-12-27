@@ -123,8 +123,9 @@ func (stubVarianceEnv) aliasBody(*soltype.AliasType) (soltype.Type, bool) {
 // receiver `self` is excluded, so a method reading `self` does not drag its parameter to
 // invariant.
 //
-// Each case asserts both measured vectors. want is the immutable view and wantMut the
-// mutable view, and they differ where a member an immutable reference cannot reach adds a
+// Each case asserts the measured vectors. want is the immutable view, wantOwned the view of an
+// owned instance and wantMut the mutable view. wantOwned is left out where it equals want.
+// The immutable and mutable views differ where a member an immutable reference cannot reach adds a
 // position only the mutable view has: a non-`readonly` field's write, a setter, and a
 // `mut self` method.
 //
@@ -132,8 +133,9 @@ func (stubVarianceEnv) aliasBody(*soltype.AliasType) (soltype.Type, bool) {
 // measures: covariant immutably and invariant through `mut`.
 func TestInferBodyVariance(t *testing.T) {
 	settled := stubVarianceEnv{"Box": {
-		Variance:    []Variance{Covariant},
-		MutVariance: []Variance{Invariant},
+		Variance:      []Variance{Covariant},
+		OwnedVariance: []Variance{Covariant},
+		MutVariance:   []Variance{Invariant},
 	}}
 	// selfMethod builds a method whose receiver is the class instance at its own type
 	// parameter, plus one value parameter and a return, so the walk sees a genuine `self`
@@ -184,11 +186,18 @@ func TestInferBodyVariance(t *testing.T) {
 		}
 		return &soltype.MethodElem{Name: name, Signatures: []*soltype.FuncType{sig}}
 	}
+	// mutSelfReturning is mutSelfMethod with a return type.
+	mutSelfReturning := func(name, cls string, tv *soltype.TypeVarType, param, ret soltype.Type) *soltype.MethodElem {
+		m := mutSelfMethod(name, cls, tv, param)
+		m.Signatures[0].Ret = ret
+		return m
+	}
 	tests := []struct {
-		name    string
-		def     *ClassDef
-		want    []Variance
-		wantMut []Variance
+		name      string
+		def       *ClassDef
+		want      []Variance
+		wantOwned []Variance
+		wantMut   []Variance
 		// self is the class name the body's own references carry.
 		self string
 	}{
@@ -378,6 +387,61 @@ func TestInferBodyVariance(t *testing.T) {
 			wantMut: []Variance{Contravariant},
 		},
 		{
+			// `next(&mut self) -> T`, as `Iterator` declares. The owner can call it, so the
+			// return is an output position of an owned instance.
+			name: "a parameter only a mut self method returns is covariant when owned",
+			def: oneParam(func(tv *soltype.TypeVarType) (*soltype.ObjectType, []*soltype.ClassType) {
+				return exactObj(mutSelfReturning("next", "Iter", tv, num(), tv)), nil
+			}),
+			want:      []Variance{Bivariant},
+			wantOwned: []Variance{Covariant},
+			wantMut:   []Variance{Covariant},
+		},
+		{
+			// `take(&mut self) -> T` beside `has(&self, x: T) -> boolean`. The immutable view
+			// reads the input alone.
+			name: "a mut self return beside a self input is invariant when owned",
+			def: oneParam(func(tv *soltype.TypeVarType) (*soltype.ObjectType, []*soltype.ClassType) {
+				return exactObj(
+					selfMethod("has", "Pool", tv, tv, boolT()),
+					mutSelfReturning("take", "Pool", tv, num(), tv),
+				), nil
+			}),
+			want:      []Variance{Contravariant},
+			wantOwned: []Variance{Invariant},
+			wantMut:   []Variance{Invariant},
+		},
+		{
+			// `sort(&mut self, x: fn (x: T) -> undefined)`. The method calls the callback with a
+			// `T`, so it hands one out.
+			name: "a mut self callback parameter is an output position when owned",
+			def: oneParam(func(tv *soltype.TypeVarType) (*soltype.ObjectType, []*soltype.ClassType) {
+				cb := &soltype.FuncType{
+					Params: []*soltype.FuncParam{{Pattern: &soltype.IdentPat{Name: "x"}, Type: tv}},
+					Ret:    &soltype.UndefinedType{},
+				}
+				return exactObj(mutSelfMethod("sort", "List", tv, cb)), nil
+			}),
+			want:      []Variance{Bivariant},
+			wantOwned: []Variance{Covariant},
+			wantMut:   []Variance{Covariant},
+		},
+		{
+			// `listener(&mut self, x: number) -> fn (x: T) -> undefined`. The returned function
+			// takes a `T`, so the method's result puts `T` in an input position.
+			name: "a function a mut self method returns is an input position when owned",
+			def: oneParam(func(tv *soltype.TypeVarType) (*soltype.ObjectType, []*soltype.ClassType) {
+				out := &soltype.FuncType{
+					Params: []*soltype.FuncParam{{Pattern: &soltype.IdentPat{Name: "x"}, Type: tv}},
+					Ret:    &soltype.UndefinedType{},
+				}
+				return exactObj(mutSelfReturning("listener", "Bus", tv, num(), out)), nil
+			}),
+			want:      []Variance{Bivariant},
+			wantOwned: []Variance{Contravariant},
+			wantMut:   []Variance{Contravariant},
+		},
+		{
 			// `m<U: T>(&self, x: U) -> boolean`. A binder's upper bound is an input
 			// position, so the bound alone makes `T` contravariant.
 			name: "a parameter only a method binder's bound names is contravariant",
@@ -451,6 +515,11 @@ func TestInferBodyVariance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := inferBodyVariance(tt.def, tt.self, settled)
 			require.Equal(t, tt.want, m.immut)
+			wantOwned := tt.wantOwned
+			if wantOwned == nil {
+				wantOwned = tt.want
+			}
+			require.Equal(t, wantOwned, m.owned)
 			require.Equal(t, tt.wantMut, m.mut)
 		})
 	}
@@ -476,22 +545,25 @@ func TestConstrainNominalVarianceDispatch(t *testing.T) {
 		c := &Context{}
 		boxVar := &soltype.TypeVarType{ID: 100}
 		c.registerClass("Box", &ClassDef{
-			TypeParams:  []*soltype.TypeParam{{Name: "T", Var: boxVar}},
-			Variance:    []Variance{Covariant},
-			MutVariance: []Variance{Invariant},
-			Body:        exactObj(propElem("value", boxVar)),
+			TypeParams:    []*soltype.TypeParam{{Name: "T", Var: boxVar}},
+			Variance:      []Variance{Covariant},
+			OwnedVariance: []Variance{Covariant},
+			MutVariance:   []Variance{Invariant},
+			Body:          exactObj(propElem("value", boxVar)),
 		})
 		consumerVar := &soltype.TypeVarType{ID: 101}
 		c.registerClass("Consumer", &ClassDef{
-			TypeParams:  []*soltype.TypeParam{{Name: "T", Var: consumerVar}},
-			Variance:    []Variance{Contravariant},
-			MutVariance: []Variance{Contravariant},
+			TypeParams:    []*soltype.TypeParam{{Name: "T", Var: consumerVar}},
+			Variance:      []Variance{Contravariant},
+			OwnedVariance: []Variance{Contravariant},
+			MutVariance:   []Variance{Contravariant},
 		})
 		readerVar := &soltype.TypeVarType{ID: 102}
 		c.registerClass("Reader", &ClassDef{
-			TypeParams:  []*soltype.TypeParam{{Name: "T", Var: readerVar}},
-			Variance:    []Variance{Covariant},
-			MutVariance: []Variance{Covariant},
+			TypeParams:    []*soltype.TypeParam{{Name: "T", Var: readerVar}},
+			Variance:      []Variance{Covariant},
+			OwnedVariance: []Variance{Covariant},
+			MutVariance:   []Variance{Covariant},
 		})
 		return c
 	}
@@ -604,9 +676,10 @@ func nominalGraph() *Context {
 
 	generic := func(name string, immut, mut Variance, id int) {
 		c.registerClass(name, &ClassDef{
-			TypeParams:  []*soltype.TypeParam{{Name: "T", Var: &soltype.TypeVarType{ID: id}}},
-			Variance:    []Variance{immut},
-			MutVariance: []Variance{mut},
+			TypeParams:    []*soltype.TypeParam{{Name: "T", Var: &soltype.TypeVarType{ID: id}}},
+			Variance:      []Variance{immut},
+			OwnedVariance: []Variance{immut},
+			MutVariance:   []Variance{mut},
 		})
 	}
 	generic("Reader", Covariant, Covariant, 300)

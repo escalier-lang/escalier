@@ -35,13 +35,22 @@ type ClassDef struct {
 
 	// Variance records one entry per TypeParam as measured through an IMMUTABLE
 	// reference to an instance, where every member is readable and none is writable. The
-	// nominal constrain rule dispatches each argument position by it. B1 leaves every
-	// entry Invariant, the conservative default; variance inference (C2) overwrites it.
+	// nominal constrain rule dispatches each argument position by it when it compares what
+	// two immutable borrows point to. B1 leaves every entry Invariant, the conservative
+	// default; variance inference (C2) overwrites it.
 	Variance []Variance
+
+	// OwnedVariance is the same measurement taken for an owned instance, whose owner can
+	// bind it with `val mut` and call its `&mut self` methods. It is at least as strict as
+	// Variance and at most as strict as MutVariance. A field write does not count here,
+	// since moving an instance leaves no other reference to read the field at the old type.
+	// The nominal constrain rule reads this vector outside any borrow. A missing entry
+	// falls back to Invariant.
+	OwnedVariance []Variance
 
 	// MutVariance is the same measurement taken through a MUTABLE reference, which also
 	// admits a write to every non-`readonly` field. A parameter that reaches such a field
-	// is Invariant here. Every other parameter carries the same entry it does in Variance.
+	// is Invariant here.
 	// The nominal constrain rule reads this vector when the constraint sits inside a
 	// mutable borrow. It is nil until variance inference (C2) fills it, and a missing
 	// entry falls back to Invariant.
@@ -146,24 +155,54 @@ const (
 	Bivariant
 )
 
-// varianceAt returns the variance measured for the i'th type parameter, read from
-// MutVariance when the constraint sits inside a mutable borrow and from Variance
-// otherwise. It yields Invariant whenever the chosen vector has no entry at i, which
+// accessView names how a class instance is reached, which decides the members that can be
+// used on it.
+type accessView int
+
+const (
+	// immutView is an instance behind an immutable borrow.
+	immutView accessView = iota
+	// ownedView is an instance held by value.
+	ownedView
+	// mutView is an instance behind a mutable borrow.
+	mutView
+)
+
+// viewOf returns mutView when mutCtx is set and ownedView otherwise.
+func viewOf(mutCtx bool) accessView {
+	if mutCtx {
+		return mutView
+	}
+	return ownedView
+}
+
+// varianceAt returns the variance measured for the i'th type parameter of an instance
+// reached through view. It reads Variance for immutView, OwnedVariance for ownedView and
+// MutVariance for mutView. It yields Invariant whenever the chosen vector has no entry at i, which
 // covers an unregistered class, a def whose vectors variance inference has not filled in
 // yet, and an index past the parameter list. Invariant is the conservative default a sound
 // constrain rule can always fall back to.
-func (d *ClassDef) varianceAt(i int, mutCtx bool) Variance {
+func (d *ClassDef) varianceAt(i int, view accessView) Variance {
 	if d == nil {
 		return Invariant
 	}
-	vec := d.Variance
-	if mutCtx {
-		vec = d.MutVariance
-	}
+	vec := d.varianceVector(view)
 	if i >= len(vec) {
 		return Invariant
 	}
 	return vec[i]
+}
+
+// varianceVector returns the vector measured for an instance reached through view.
+func (d *ClassDef) varianceVector(view accessView) []Variance {
+	switch view {
+	case immutView:
+		return d.Variance
+	case ownedView:
+		return d.OwnedVariance
+	default:
+		return d.MutVariance
+	}
 }
 
 func (v Variance) String() string {
@@ -182,12 +221,28 @@ func (v Variance) String() string {
 // measuredVariance holds what variance inference measures for one class, one entry per type
 // parameter in each vector.
 type measuredVariance struct {
-	// immut is stored as ClassDef.Variance and mut as ClassDef.MutVariance.
-	immut, mut []Variance
+	// immut is stored as ClassDef.Variance, owned as ClassDef.OwnedVariance and mut as
+	// ClassDef.MutVariance.
+	immut, owned, mut []Variance
 	// incomplete reports that the measurement read a class whose variance is not settled.
 	// The vectors are then nil, and waitsOn names each such class.
 	incomplete bool
 	waitsOn    []string
+}
+
+// uniformMeasure returns a measurement of n parameters that is v in every vector.
+func uniformMeasure(n int, v Variance) measuredVariance {
+	return measuredVariance{immut: uniformVariance(n, v), owned: uniformVariance(n, v), mut: uniformVariance(n, v)}
+}
+
+// vectorsEqual reports whether m and o hold the same three vectors.
+func (m measuredVariance) vectorsEqual(o measuredVariance) bool {
+	return slices.Equal(m.immut, o.immut) && slices.Equal(m.owned, o.owned) && slices.Equal(m.mut, o.mut)
+}
+
+// setVectors stores m's three vectors on def.
+func (d *ClassDef) setVectors(m measuredVariance) {
+	d.Variance, d.OwnedVariance, d.MutVariance = m.immut, m.owned, m.mut
 }
 
 // measureVariance measures def's type parameters' variance from its body, settles it
@@ -202,8 +257,7 @@ func (c *Context) measureVariance(def *ClassDef) {
 	m := inferBodyVariance(def, def.varianceSelf, c)
 	def.varianceTriedAt = c.measuredClasses
 	if m.incomplete {
-		n := len(def.TypeParams)
-		def.Variance, def.MutVariance = uniformVariance(n, Invariant), uniformVariance(n, Invariant)
+		def.setVectors(uniformMeasure(len(def.TypeParams), Invariant))
 		def.varianceProvisional = true
 		def.varianceMismatches = nil
 		def.varianceWaitsOn = m.waitsOn
@@ -219,7 +273,7 @@ func (c *Context) storeFinalVariance(def *ClassDef, m measuredVariance) {
 	// The hint walks every method signature, so only the mismatches a caller reports get
 	// one. settleVarianceGroup discards the mismatches of each fixpoint pass.
 	attachLowerBoundedHints(def, def.varianceMismatches)
-	def.Variance, def.MutVariance = m.immut, m.mut
+	def.setVectors(m)
 	def.varianceProvisional = false
 	def.varianceWaitsOn = nil
 	c.measuredClasses++
@@ -276,12 +330,14 @@ func (c *Context) settleVarianceGroup(def *ClassDef) {
 	// measured in a fixed order. Otherwise map order could change whether a group settles.
 	names := slices.Sorted(maps.Keys(group))
 	env := &groupVarianceEnv{ctx: c, assumed: map[string]*ClassDef{}}
+	measured := map[string]measuredVariance{}
 	params := 0
 	for _, name := range names {
 		member := group[name]
 		n := len(member.TypeParams)
 		params += n
-		env.assumed[name] = &ClassDef{Variance: uniformVariance(n, Bivariant), MutVariance: uniformVariance(n, Bivariant)}
+		env.assume(name, uniformMeasure(n, Bivariant))
+		measured[name] = uniformMeasure(n, Bivariant)
 		member.varianceSettling = true
 	}
 	defer func() {
@@ -289,8 +345,7 @@ func (c *Context) settleVarianceGroup(def *ClassDef) {
 			member.varianceSettling = false
 		}
 	}()
-	measured := map[string]measuredVariance{}
-	for range 4*params + 1 {
+	for range 6*params + 1 {
 		changed := false
 		for _, name := range names {
 			member := group[name]
@@ -301,12 +356,11 @@ func (c *Context) settleVarianceGroup(def *ClassDef) {
 			// A member's declared modifier is what the rest of the group reads it at, as a
 			// settled class outside the group is read at its stored variance.
 			m, _ = applyDeclaredVariance(m, member)
-			measured[name] = m
-			assumed := env.assumed[name]
-			if !slices.Equal(m.immut, assumed.Variance) || !slices.Equal(m.mut, assumed.MutVariance) {
-				env.assumed[name] = &ClassDef{Variance: m.immut, MutVariance: m.mut}
+			if !m.vectorsEqual(measured[name]) {
+				env.assume(name, m)
 				changed = true
 			}
+			measured[name] = m
 		}
 		if !changed {
 			for _, name := range names {
@@ -327,6 +381,13 @@ func (c *Context) settleVarianceGroup(def *ClassDef) {
 type groupVarianceEnv struct {
 	ctx     *Context
 	assumed map[string]*ClassDef
+}
+
+// assume makes the class called name read at m's vectors.
+func (env *groupVarianceEnv) assume(name string, m measuredVariance) {
+	def := &ClassDef{}
+	def.setVectors(m)
+	env.assumed[name] = def
 }
 
 func (env *groupVarianceEnv) settledClassDef(name string) (*ClassDef, bool) {
@@ -375,6 +436,7 @@ func applyDeclaredVariance(m measuredVariance, def *ClassDef) (measuredVariance,
 			continue
 		}
 		m.immut[i] = declared
+		m.owned[i] = joinVariance(m.owned[i], declared)
 		m.mut[i] = joinVariance(m.mut[i], declared)
 	}
 	return m, mismatches
@@ -523,13 +585,22 @@ func modifierVariance(m ast.VarianceModifier) (Variance, bool) {
 // is the least variance consistent with the body. A body that never settles measures
 // Invariant throughout.
 //
-// It returns two vectors, one per view a reference to an instance can offer. immut is the
-// variance an immutable reference sees, which reaches only the members such a reference
-// can use. mut is the variance a mutable reference sees, which additionally admits a write
-// to every non-`readonly` field and every member that demands a mutable receiver.
+// It returns three vectors, one per accessView. immut is the variance an immutable
+// reference sees, which reaches only the members such a reference can use. mut is the
+// variance a mutable reference sees, which additionally admits a write to every
+// non-`readonly` field and every member that demands a mutable receiver.
+//
+// owned is the variance of an instance held by value. Its owner can call every member, so
+// what a `&mut self` method returns is an output position. `next(&mut self) -> T` therefore
+// measures T covariant in owned, where immut finds T unused. A write to a field is not an
+// input position, since the move that retypes the instance leaves nobody to read the field
+// at the old type. What a `&mut self` method takes in is read as such a write, so it is not
+// an input position either. That keeps `Array` covariant when it is moved, since `push` then
+// stores into the array at the new type. A `declare class` whose method passes its argument to
+// something other than its own storage is not caught by this reading.
 //
 // A member an immutable reference cannot reach says nothing about the immutable view, so
-// it is walked into mut alone. Three members demand a mutable receiver: a write to a
+// it is walked into owned and mut alone. Three members demand a mutable receiver: a write to a
 // non-`readonly` field, a setter, and a `&mut self` method. An overloaded method is split
 // per signature, since one arm taking `&mut self` says nothing about the arms that do not.
 //
@@ -554,25 +625,25 @@ func modifierVariance(m ast.VarianceModifier) (Variance, bool) {
 // boolean where T: B`, which puts T in an output position only. `Array.includes` is
 // written that way.
 //
-// Every other member position has one variance both views share, so it is walked once and
-// folded into both. A method return or getter is covariant whether or not the holder can
+// Every other member position has one variance all views share, so it is walked once and
+// folded into each. A method return or getter is covariant whether or not the holder can
 // mutate the instance.
 func inferBodyVariance(def *ClassDef, selfName string, env varianceEnv) measuredVariance {
 	n := len(def.TypeParams)
-	assumed := measuredVariance{immut: uniformVariance(n, Bivariant), mut: uniformVariance(n, Bivariant)}
+	assumed := uniformMeasure(n, Bivariant)
 	// A stricter assumed vector only adds positions to the class's own references, so each
 	// pass tightens the vectors or leaves them unchanged. An entry moves from Bivariant through
 	// Covariant or Contravariant to Invariant, which is at most two moves per entry per view.
 	// The bound covers that many passes, and the fallback after it keeps the loop total.
-	for range 4*n + 1 {
+	for range 6*n + 1 {
 		m, readSelf := measureBodyVariance(def, selfName, env, assumed)
 		// A body that never names its own class does not read assumed, so one pass is final.
-		if m.incomplete || !readSelf || slices.Equal(m.immut, assumed.immut) && slices.Equal(m.mut, assumed.mut) {
+		if m.incomplete || !readSelf || m.vectorsEqual(assumed) {
 			return m
 		}
 		assumed = m
 	}
-	return measuredVariance{immut: uniformVariance(n, Invariant), mut: uniformVariance(n, Invariant)}
+	return uniformMeasure(n, Invariant)
 }
 
 // varianceEnv is what variance inference reads from outside the class it measures.
@@ -595,7 +666,7 @@ func uniformVariance(n int, v Variance) []Variance {
 // holds such a reference, which is the only way assumed reaches the result.
 func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assumed measuredVariance) (m measuredVariance, readSelf bool) {
 	n := len(def.TypeParams)
-	m = measuredVariance{immut: make([]Variance, n), mut: make([]Variance, n)}
+	m = uniformMeasure(n, Invariant)
 	if n == 0 {
 		return m, false
 	}
@@ -604,13 +675,12 @@ func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assume
 		targets[tp.Var] = i
 	}
 	var waitsOn []string
-	argVariance := func(ct *soltype.ClassType, mutable bool) []Variance {
+	self := &ClassDef{}
+	self.setVectors(assumed)
+	argVariance := func(ct *soltype.ClassType, view accessView) []Variance {
 		if ct.Name == selfName {
 			readSelf = true
-			if mutable {
-				return assumed.mut
-			}
-			return assumed.immut
+			return self.varianceVector(view)
 		}
 		nested, ok := env.settledClassDef(ct.Name)
 		if !ok {
@@ -619,17 +689,14 @@ func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assume
 			}
 			return nil
 		}
-		if mutable {
-			return nested.MutVariance
-		}
-		return nested.Variance
+		return nested.varianceVector(view)
 	}
-	newVisitor := func(mutable bool) *varianceVisitor {
+	newVisitor := func(view accessView) *varianceVisitor {
 		return &varianceVisitor{
 			targets:     targets,
 			pos:         make([]bool, n),
 			neg:         make([]bool, n),
-			mutable:     mutable,
+			view:        view,
 			argVariance: argVariance,
 			aliasBody:   env.aliasBody,
 			aliasesSeen: set.NewSet[string](),
@@ -637,19 +704,27 @@ func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assume
 	}
 	// Each visitor records one group of occurrences:
 	//   - fieldRef: a field read through an immutable reference.
+	//   - ownedFieldRef: a field read from an owned instance.
 	//   - mutFieldRef: a field read and written through a mutable reference.
 	//   - otherRef: every other member an immutable reference reaches.
-	//   - mutOnlyRef: the members only a mutable reference reaches.
+	//   - mutOnlyRef: the members that demand a mutable receiver.
+	//   - mutOnlyResultRef: what those same members return or throw.
 	//   - superRef: the `extends` arguments.
-	fieldRef := newVisitor(false)
-	mutFieldRef := newVisitor(true)
-	otherRef := newVisitor(false)
-	mutOnlyRef := newVisitor(false)
-	superRef := newVisitor(false)
+	//
+	// A method hands its result to the caller by value, so every visitor after the field ones
+	// reads a class instance as an owned one.
+	fieldRef := newVisitor(immutView)
+	ownedFieldRef := newVisitor(ownedView)
+	mutFieldRef := newVisitor(mutView)
+	otherRef := newVisitor(ownedView)
+	mutOnlyRef := newVisitor(ownedView)
+	mutOnlyResultRef := newVisitor(ownedView)
+	superRef := newVisitor(ownedView)
 	if def.Body != nil {
 		for _, elem := range def.Body.Elems {
 			if prop, ok := elem.(*soltype.PropertyElem); ok {
 				soltype.AcceptObjElem(prop, fieldRef, soltype.Positive)
+				soltype.AcceptObjElem(prop, ownedFieldRef, soltype.Positive)
 				soltype.AcceptObjElem(prop, mutFieldRef, soltype.Positive)
 				if !prop.Readonly {
 					// Walking the same field again at Negative records the input position
@@ -664,6 +739,9 @@ func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assume
 			}
 			if mutOnlyPart != nil {
 				soltype.AcceptObjElem(mutOnlyPart, mutOnlyRef, soltype.Positive)
+				if result := withoutInputs(mutOnlyPart); result != nil {
+					soltype.AcceptObjElem(result, mutOnlyResultRef, soltype.Positive)
+				}
 			}
 		}
 	}
@@ -675,13 +753,21 @@ func measureBodyVariance(def *ClassDef, selfName string, env varianceEnv, assume
 			arg.Accept(superRef, soltype.Negative)
 		}
 	}
-	// The members a mutable reference alone reaches count toward the mutable view only. The
-	// write such a reference makes to a field that is not `readonly` is in mutFieldRef, and
-	// the setters and `&mut self` methods are in mutOnlyRef.
+	// The members that demand a mutable receiver count toward the owned and mutable views
+	// only. The write a mutable reference makes to a field that is not `readonly` is in
+	// mutFieldRef, and the setters and `&mut self` methods are in mutOnlyRef.
 	for i := range n {
 		m.immut[i] = collapseVariance(
 			fieldRef.pos[i] || otherRef.pos[i] || superRef.pos[i],
 			fieldRef.neg[i] || otherRef.neg[i] || superRef.neg[i],
+		)
+		// What a `&mut self` method takes in is read as a store the new owner makes at the
+		// new type, so only what the method returns or throws can add an input position here.
+		// Its output positions come from the whole signature, since a callback parameter such
+		// as `compareFn: fn (a: T, b: T) -> number` hands out T too.
+		m.owned[i] = collapseVariance(
+			ownedFieldRef.pos[i] || otherRef.pos[i] || mutOnlyRef.pos[i] || superRef.pos[i],
+			ownedFieldRef.neg[i] || otherRef.neg[i] || mutOnlyResultRef.neg[i] || superRef.neg[i],
 		)
 		m.mut[i] = collapseVariance(
 			mutFieldRef.pos[i] || otherRef.pos[i] || mutOnlyRef.pos[i] || superRef.pos[i],
@@ -750,6 +836,27 @@ func splitByReceiverMut(elem soltype.ObjTypeElem) (immutPart, mutOnlyPart soltyp
 	}
 }
 
+// withoutInputs returns a copy of a member holding only what it returns and throws, or nil
+// for a setter, which returns nothing. A method's type parameters are dropped with its value
+// parameters, since a binder's bound limits what a caller passes.
+func withoutInputs(elem soltype.ObjTypeElem) soltype.ObjTypeElem {
+	switch e := elem.(type) {
+	case *soltype.SetterElem:
+		return nil
+	case *soltype.MethodElem:
+		sigs := make([]*soltype.FuncType, len(e.Signatures))
+		for i, sig := range e.Signatures {
+			bare := *sig
+			bare.Params = nil
+			bare.TypeParams = nil
+			sigs[i] = &bare
+		}
+		return &soltype.MethodElem{Name: e.Name, Signatures: sigs, Static: e.Static}
+	default:
+		return elem
+	}
+}
+
 // NeedsMutReceiver reports whether reading, calling, or writing member needs mutable access
 // to the value it is reached through. That holds for a method or a getter whose `self`
 // receiver is `&mut self` or `mut self`, and for every setter, since a setter writes the
@@ -815,12 +922,12 @@ type varianceVisitor struct {
 	targets map[*soltype.TypeVarType]int
 	pos     []bool
 	neg     []bool
-	// mutable marks a walk through something a mutable reference can change, so a class
-	// instance reached here reads at its mutable-view variance.
-	mutable bool
-	// argVariance returns the variance a class instance's arguments are read at, from the
-	// immutable or the mutable view. A missing entry reads as Invariant.
-	argVariance func(ct *soltype.ClassType, mutable bool) []Variance
+	// view is how the walk reached the type, so a class instance reached here reads at the
+	// variance measured for that view.
+	view accessView
+	// argVariance returns the variance a class instance's arguments are read at when it is
+	// reached through view. A missing entry reads as Invariant.
+	argVariance func(ct *soltype.ClassType, view accessView) []Variance
 	// aliasBody returns the body an alias reference stands for, or ok=false when it has none
 	// to read.
 	aliasBody func(ref *soltype.AliasType) (soltype.Type, bool)
@@ -836,10 +943,10 @@ type varianceVisitor struct {
 // maxAliasDepth bounds how many alias bodies a variance walk enters inside one another.
 const maxAliasDepth = 32
 
-// withMutable returns a visitor recording into the same vectors with mutable set to m.
-func (v *varianceVisitor) withMutable(m bool) *varianceVisitor {
+// withView returns a visitor recording into the same vectors with its view set to view.
+func (v *varianceVisitor) withView(view accessView) *varianceVisitor {
 	copied := *v
-	copied.mutable = m
+	copied.view = view
 	return &copied
 }
 
@@ -849,8 +956,8 @@ func (v *varianceVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltyp
 		if !t.Mut {
 			// Nothing writes through an immutable borrow, so its pointee reads as written
 			// even where a mutable reference reached the borrow.
-			if v.mutable {
-				t.Accept(v.withMutable(false), pol)
+			if v.view != immutView {
+				t.Accept(v.withView(immutView), pol)
 				return soltype.EnterResult{SkipChildren: true}
 			}
 			return soltype.EnterResult{}
@@ -860,15 +967,16 @@ func (v *varianceVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltyp
 		// out invariant. This is what keeps `readonly inner: &mut Box<T>` from measuring T
 		// covariant: the field itself rejects `h.inner = …`, but the borrow it holds still
 		// admits `h.inner.value = …`.
-		inner := v.withMutable(true)
+		inner := v.withView(mutView)
 		t.Inner.Accept(inner, pol)
 		t.Inner.Accept(inner, pol.Flip())
 		return soltype.EnterResult{SkipChildren: true}
 	case *soltype.FuncType:
 		// A function value cannot be changed through a mutable reference to its holder, so
-		// its signature reads as written.
-		if v.mutable {
-			t.Accept(v.withMutable(false), pol)
+		// its signature reads as written. What it returns belongs to the caller, so a class
+		// instance in the signature is an owned one.
+		if v.view != ownedView {
+			t.Accept(v.withView(ownedView), pol)
 			return soltype.EnterResult{SkipChildren: true}
 		}
 		if len(t.TypeParams) == 0 {
@@ -911,7 +1019,7 @@ func (v *varianceVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltyp
 		// An alias stands for its body, so the body is what decides the polarity each
 		// argument lands at. A reference with no body to read, or one past maxAliasDepth,
 		// has its arguments walked in both directions.
-		key := fmt.Sprintf("%s|%v|%t", soltype.PrintQualified(t), pol, v.mutable)
+		key := fmt.Sprintf("%s|%v|%d", soltype.PrintQualified(t), pol, v.view)
 		if v.aliasesSeen.Contains(key) {
 			return soltype.EnterResult{SkipChildren: true}
 		}
@@ -929,7 +1037,13 @@ func (v *varianceVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltyp
 		body.Accept(&inside, pol)
 		return soltype.EnterResult{SkipChildren: true}
 	case *soltype.ClassType:
-		vec := v.argVariance(t, v.mutable)
+		vec := v.argVariance(t, v.view)
+		// constrainNominal compares the arguments of a borrowed instance as owned types, so
+		// they are measured as owned here.
+		inner := v
+		if v.view == immutView {
+			inner = v.withView(ownedView)
+		}
 		for i, arg := range t.TypeArgs {
 			argVar := Invariant
 			if i < len(vec) {
@@ -937,12 +1051,12 @@ func (v *varianceVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltyp
 			}
 			switch argVar {
 			case Covariant:
-				arg.Accept(v, pol)
+				arg.Accept(inner, pol)
 			case Contravariant:
-				arg.Accept(v, pol.Flip())
+				arg.Accept(inner, pol.Flip())
 			case Invariant:
-				arg.Accept(v, pol)
-				arg.Accept(v, pol.Flip())
+				arg.Accept(inner, pol)
+				arg.Accept(inner, pol.Flip())
 			}
 		}
 		return soltype.EnterResult{SkipChildren: true}
@@ -1125,15 +1239,14 @@ type classPair struct{ sub, super string }
 // variance, or when sub reaches super transitively through the declared extends graph.
 // A (subName, supName) seen-set bounds the walk on a cyclic hierarchy.
 //
-// mutCtx is the deep-mut context flag the RefType gate sets, true when the constraint sits
-// inside a mutable borrow. It selects which of the class's two variance vectors each
-// argument is dispatched by, so a `mut` reference tightens only the parameters a write
-// through that reference can reach rather than pinning every argument.
-func (c *Context) constrainNominal(sub, super *soltype.ClassType, seen *seenPairs, mutCtx bool) []SolverError {
-	return c.constrainNominalWalk(sub, super, seen, set.NewSet[classPair](), mutCtx)
+// view says how both instances are reached. It selects which of the class's variance
+// vectors each argument is dispatched by, so a `mut` reference tightens only the parameters
+// a write through that reference can reach rather than pinning every argument.
+func (c *Context) constrainNominal(sub, super *soltype.ClassType, seen *seenPairs, view accessView) []SolverError {
+	return c.constrainNominalWalk(sub, super, seen, set.NewSet[classPair](), view)
 }
 
-func (c *Context) constrainNominalWalk(sub, super *soltype.ClassType, seen *seenPairs, walked set.Set[classPair], mutCtx bool) []SolverError {
+func (c *Context) constrainNominalWalk(sub, super *soltype.ClassType, seen *seenPairs, walked set.Set[classPair], view accessView) []SolverError {
 	key := classPair{sub.Name, super.Name}
 	if walked.Contains(key) {
 		return []SolverError{&CannotConstrainError{Sub: sub, Super: super}}
@@ -1157,7 +1270,7 @@ func (c *Context) constrainNominalWalk(sub, super *soltype.ClassType, seen *seen
 		}
 		n := min(len(sub.TypeArgs), len(super.TypeArgs))
 		for i := range n {
-			variance := def.varianceAt(i, mutCtx)
+			variance := def.varianceAt(i, view)
 			argSub, argSup := sub.TypeArgs[i], super.TypeArgs[i]
 			switch variance {
 			case Covariant:
@@ -1191,7 +1304,7 @@ func (c *Context) constrainNominalWalk(sub, super *soltype.ClassType, seen *seen
 			// shallowestAssumed by hand where every other arm inherits the restore from
 			// Probe.Discard.
 			enclosingShallowest := c.shallowestAssumed
-			if len(c.constrainNominalWalk(s, super, seen.Clone(), walked, mutCtx)) == 0 {
+			if len(c.constrainNominalWalk(s, super, seen.Clone(), walked, view)) == 0 {
 				// The accepting candidate is the derivation the caller keeps, so the goals it
 				// closed assumptions on stay folded in.
 				return nil
@@ -1308,7 +1421,7 @@ func (c *Context) meetClassArgs(a, b *soltype.ClassType) (*soltype.ClassType, bo
 	same := true
 	for i := range a.TypeArgs {
 		argA, argB := a.TypeArgs[i], b.TypeArgs[i]
-		switch def.varianceAt(i, true) {
+		switch def.varianceAt(i, mutView) {
 		case Covariant:
 			// An instance below both reads the position at both types, so at their meet.
 			args[i] = c.meetTypes(argA, argB)

@@ -1776,6 +1776,182 @@ func TestInferClassMutVariance(t *testing.T) {
 	})
 }
 
+// TestInferClassMutSelfMethodReturn covers a type parameter that only a `&mut self` method
+// returns. An owned instance is compared by it, since its owner can bind the instance with
+// `val mut` and call the method. So is a mutable borrow. An immutable borrow cannot call the
+// method, so it is not.
+func TestInferClassMutSelfMethodReturn(t *testing.T) {
+	t.Parallel()
+
+	const base = `
+		declare class Base<T> { next(&mut self) -> T }
+	`
+	const mismatch = "cannot constrain number <: string"
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "an owned instance rebound as mutable",
+			src: base + `
+				fn f(n: Base<number>) -> string {
+					val mut s: Base<string> = n
+					return s.next()
+				}
+			`,
+			want: []string{mismatch},
+		},
+		{
+			name: "an owned instance returned",
+			src:  base + `fn f(n: Base<number>) -> Base<string> { return n }`,
+			want: []string{mismatch},
+		},
+		{
+			name: "an owned instance widens",
+			src:  base + `fn f(n: Base<number>) -> Base<number | string> { return n }`,
+		},
+		{
+			name: "a mutable borrow",
+			src:  base + `fn f(n: &mut Base<number>) -> &mut Base<string> { return n }`,
+			want: []string{mismatch},
+		},
+		{
+			name: "an immutable borrow",
+			src:  base + `fn f(n: &Base<number>) -> &Base<string> { return n }`,
+		},
+		{
+			name: "an immutable borrow written through an alias",
+			src: base + `
+				type B<T> = Base<T>
+				fn f(n: &B<number>) -> &B<string> { return n }
+			`,
+		},
+		{
+			// `has` takes a `T` and `take` returns one, so `q` keeps the literal argument rather
+			// than widening to `Pool<number>`.
+			name: "a reassignable binding keeps a literal argument",
+			src: `
+				declare class Pool<T> {
+					has(&self, x: T) -> boolean,
+					take(&mut self) -> T,
+				}
+				fn f(p: Pool<5>) -> Pool<5> {
+					var q = p
+					return q
+				}
+			`,
+		},
+		{
+			name: "an owned instance nested in an object",
+			src:  base + `fn f(n: {it: Base<number>}) -> {it: Base<string>} { return n }`,
+			want: []string{mismatch},
+		},
+		{
+			// The class holds the instance in a field, so its owner reaches `next` too.
+			name: "an owned holder of an instance",
+			src: base + `
+				declare class Holder<T> { it: Base<T> }
+				fn f(h: Holder<number>) -> Holder<string> { return h }
+			`,
+			want: []string{mismatch},
+		},
+		{
+			name: "an immutable borrow of a holder of an instance",
+			src: base + `
+				declare class Holder<T> { it: Base<T> }
+				fn f(h: &Holder<number>) -> &Holder<string> { return h }
+			`,
+		},
+		{
+			// `make` hands its caller an owned instance even through an immutable borrow.
+			name: "an immutable borrow of a class whose method returns an instance",
+			src: base + `
+				declare class Factory<T> { make(&self) -> Base<T> }
+				fn f(h: &Factory<number>) -> &Factory<string> { return h }
+			`,
+			want: []string{mismatch},
+		},
+		{
+			name: "a subclass instance",
+			src: base + `
+				declare class Sub extends Base<number> { constructor(&mut self) }
+				fn f(n: Sub) -> Base<string> { return n }
+			`,
+			want: []string{"cannot constrain Sub <: Base<string>"},
+		},
+		{
+			// `push` stores into the array at the new type, so a moved array still widens.
+			name: "an array widens when it is moved",
+			src:  `fn f(xs: Array<number>) -> Array<number | string> { return xs }`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, errs := inferSource(t, tt.src)
+			if len(tt.want) == 0 {
+				require.Empty(t, errorMessagesOf(errs))
+				return
+			}
+			require.Equal(t, tt.want, errorMessagesOf(errs))
+		})
+	}
+}
+
+// TestInferIterableElementType covers an array assigned to an `Iterable` against the standard
+// library, where `Iterator<T>` uses `T` only in its `&mut self` methods.
+func TestInferIterableElementType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "a different element type is rejected",
+			src: `
+				fn f(ps: Array<number>) -> undefined {
+					val s: Iterable<string> = ps
+					for x in s { val y: string = x }
+				}
+			`,
+			want: []string{"cannot constrain number <: string"},
+		},
+		{
+			name: "a wider element type is accepted",
+			src:  `fn f(ps: Array<number>) -> Iterable<number | string> { return ps }`,
+		},
+		{
+			name: "a call reads its type argument from the elements",
+			src: `
+				declare fn first<T>(xs: Iterable<T>) -> T
+				fn f(ps: Array<number>) -> number { return first(ps) }
+				fn g(ps: Array<number>) -> string { return first(ps) }
+			`,
+			want: []string{"cannot constrain number <: string"},
+		},
+		{
+			// `Promise.all` takes `&mut Iterable<T | PromiseLike<T>>`, so this compares the
+			// `then` methods the standard library declares on `Promise` and `PromiseLike`.
+			name: "an array of promises is accepted by Promise.all",
+			src: `
+				async fn f(mut ps: Array<Promise<number>>) -> Promise<undefined> {
+					val r = await Promise.all(&mut ps)
+				}
+			`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := InferModuleAgainstStdlib(parseModule(t, tt.src), benchTree, Options{})
+			require.ElementsMatch(t, tt.want, errorMessagesOf(res.Errors))
+		})
+	}
+}
+
 // TestInferClassSelfMethodInput covers a parameter that a `&self` method takes as a value
 // parameter. The input counts the way any other input does, so a class that also gives the
 // parameter an output position is invariant and neither direction of widening holds. An

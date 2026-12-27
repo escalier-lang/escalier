@@ -195,6 +195,7 @@ func loadAmbientChecker(dir string, groups PackageGroups, opts Options) *checker
 	// a run never reads the loaded packages' entries either.
 	c.ltMarks, c.memberFuncNames, c.methodSelfParams = nil, nil, nil
 	c.closureCaptureInfo, c.moduleCaptures = nil, nil
+	c.ctx.loadedLifetimes = c.ctx.lifetimeCounter
 	// The copy allocates every slice with no spare capacity. An append by a run to a
 	// slice the cached checker holds then allocates, rather than writing into an array
 	// that every run sharing the checker can see.

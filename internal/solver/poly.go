@@ -1,7 +1,9 @@
 package solver
 
 import (
+	"maps"
 	"math"
+	"slices"
 
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/set"
@@ -306,6 +308,10 @@ type ltFreshener struct {
 	// freshenSet, when set, replaces the level test. A LifetimeVar in it is freshened and
 	// every other lifetime is shared, whatever its level.
 	freshenSet set.Set[*soltype.LifetimeVar]
+	// loadedOnly, when set, replaces the level test. A lifetime a cached stdlib load minted is
+	// copied at its own level and every other one is shared. The copy is left out of ltCopies,
+	// which the cached checker holds.
+	loadedOnly bool
 }
 
 func (lf *ltFreshener) fresh(lt soltype.Lifetime) soltype.Lifetime {
@@ -313,7 +319,11 @@ func (lf *ltFreshener) fresh(lt soltype.Lifetime) soltype.Lifetime {
 	if !ok {
 		return lt
 	}
-	if lf.freshenSet != nil {
+	if lf.loadedOnly {
+		if lv.ID >= lf.ctx.loadedLifetimes {
+			return lt
+		}
+	} else if lf.freshenSet != nil {
 		if !lf.freshenSet.Contains(lv) {
 			return lt
 		}
@@ -326,9 +336,15 @@ func (lf *ltFreshener) fresh(lt soltype.Lifetime) soltype.Lifetime {
 	if nlv, ok := lf.cache[lv]; ok {
 		return nlv
 	}
-	nlv := lf.ctx.freshLifetime(lf.lvl)
+	lvl := lf.lvl
+	if lf.loadedOnly {
+		lvl = lv.Level
+	}
+	nlv := lf.ctx.freshLifetime(lvl)
 	nlv.Join = lv.Join // a freshened copy keeps the origin's join-vs-param nature
-	lf.ctx.noteLifetimeCopy(lv, nlv)
+	if !lf.loadedOnly {
+		lf.ctx.noteLifetimeCopy(lv, nlv)
+	}
 	lf.cache[lv] = nlv
 	nlv.LowerBounds = lf.freshBounds(lv.LowerBounds)
 	nlv.UpperBounds = lf.freshBounds(lv.UpperBounds)
@@ -808,6 +824,41 @@ func withoutReceiverLifetimes(sig *soltype.FuncType) *soltype.FuncType {
 	cp := *sig
 	cp.LifetimeParams = kept
 	return &cp
+}
+
+// copyLoadedLifetimes returns sig with each lifetime a cached stdlib load minted replaced by a
+// copy, or sig itself when it holds none. A bound recorded on a copy does not reach the cached
+// declaration. copies maps each replaced lifetime to its copy.
+func (c *Context) copyLoadedLifetimes(sig *soltype.FuncType) (copied *soltype.FuncType, copies map[*soltype.LifetimeVar]*soltype.LifetimeVar) {
+	if c.loadedLifetimes == 0 {
+		return sig, nil
+	}
+	f := &methodLtFreshener{lt: ltFreshener{ctx: c, loadedOnly: true}}
+	out, ok := sig.Accept(f, soltype.Positive).(*soltype.FuncType)
+	if !ok {
+		return sig, nil
+	}
+	return out, f.lt.cache
+}
+
+// queueLoadedLifetimeCheck queues a rigid-lifetime check of the lifetimes sig's signature
+// leaves unwritten, given the copies copyLoadedLifetimes made. A caller of sig chooses each of
+// them, so a value checked against sig may not require one to be 'static. A lifetime sig binds
+// in its own `<'a>` list is left to skolemizeFuncBinder.
+func (c *Context) queueLoadedLifetimeCheck(sig *soltype.FuncType, copies map[*soltype.LifetimeVar]*soltype.LifetimeVar) {
+	var params []*soltype.LifetimeParam
+	var fresh []*soltype.LifetimeVar
+	for _, orig := range slices.SortedFunc(maps.Keys(copies), func(a, b *soltype.LifetimeVar) int { return a.ID - b.ID }) {
+		bound := slices.ContainsFunc(sig.LifetimeParams, func(lp *soltype.LifetimeParam) bool { return lp.Var == orig })
+		if bound {
+			continue
+		}
+		params = append(params, &soltype.LifetimeParam{Name: "'_", Var: orig})
+		fresh = append(fresh, copies[orig])
+	}
+	if len(fresh) > 0 {
+		c.queueRigidLifetimeCheck(params, fresh)
+	}
 }
 
 // recordMethodLifetimes adds to methodLifetimes every lifetime a method signature in obj

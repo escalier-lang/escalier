@@ -115,6 +115,11 @@ type Context struct {
 	// never rolled back. A copy a discarded trial minted is unreachable from any type.
 	ltCopies map[*soltype.LifetimeVar][]*soltype.LifetimeVar
 
+	// loadedLifetimes is the number of lifetimes the cached stdlib load minted, or 0 in a run
+	// with no such load. A lifetime whose ID is below it belongs to a stdlib declaration that
+	// other runs share.
+	loadedLifetimes int
+
 	// methodLifetimes holds every lifetime variable a frozen class method's signature
 	// quantifies on its own: the lifetimes it declares in its `<…>` list and the ones its
 	// body inferred for its borrows. A lifetime the class declares is not in it, since it
