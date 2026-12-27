@@ -888,11 +888,16 @@ func (p *Parser) objTypeAnnElem() ast.ObjTypeAnnElem {
 	lifetime := p.parseOptLifetimeAnn()
 	elem := p.objTypeAnnElemInner(start)
 	if lifetime != nil {
-		if method, ok := elem.(*ast.MethodTypeAnn); ok {
-			// `'a m(&self) -> R` bounds the borrows the method holds by 'a.
-			method.Fn.SetLifetime(lifetime)
-		} else {
-			p.reportError(lifetime.Span(), "a lifetime ahead of an object type member must precede a method")
+		// `'a m(&self) -> R` bounds the borrows the method holds by 'a.
+		switch elem := elem.(type) {
+		case *ast.MethodTypeAnn:
+			elem.Fn.SetLifetime(lifetime)
+		case *ast.GetterTypeAnn:
+			elem.Fn.SetLifetime(lifetime)
+		case *ast.SetterTypeAnn:
+			elem.Fn.SetLifetime(lifetime)
+		default:
+			p.reportError(lifetime.Span(), "a lifetime ahead of an object type member must precede a method, a getter or a setter")
 		}
 	}
 	attachDoc(elem, doc)

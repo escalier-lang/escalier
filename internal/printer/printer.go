@@ -1589,10 +1589,7 @@ func (p *Printer) printObjTypeAnnElem(elem ast.ObjTypeAnnElem) {
 		p.writeString("new")
 		p.printFuncTypeAnnTail(e.Fn)
 	case *ast.MethodTypeAnn:
-		if e.Fn.Lifetime != nil {
-			p.printLifetimeAnn(e.Fn.Lifetime)
-			p.writeString(" ")
-		}
+		p.printMemberLifetime(e.Fn)
 		p.printObjKey(e.Name)
 		if e.Optional {
 			// Before the type parameters, which is where the parser reads
@@ -1604,11 +1601,13 @@ func (p *Printer) printObjTypeAnnElem(elem ast.ObjTypeAnnElem) {
 		p.printReturnAndThrows(e.Fn.Return, e.Fn.Throws, hasWhereRelations(e.Fn.TypeParams))
 		p.printWhereClause(e.Fn.TypeParams)
 	case *ast.GetterTypeAnn:
+		p.printMemberLifetime(e.Fn)
 		p.writeString("get ")
 		p.printObjKey(e.Name)
 		p.printAnnMemberParams(annMemberReceiver(e.Receiver, "&self"), nil)
 		p.printReturnAndThrows(e.Fn.Return, e.Fn.Throws, false)
 	case *ast.SetterTypeAnn:
+		p.printMemberLifetime(e.Fn)
 		p.writeString("set ")
 		p.printObjKey(e.Name)
 		p.printAnnMemberParams(annMemberReceiver(e.Receiver, "&mut self"), e.Fn.Params)
@@ -1678,6 +1677,15 @@ func (p *Printer) printObjTypeAnnElem(elem ast.ObjTypeAnnElem) {
 	case *ast.RestSpreadTypeAnn:
 		p.writeString("...")
 		p.printTypeAnn(e.Value)
+	}
+}
+
+// printMemberLifetime prints the lifetime ahead of an object type's method, getter or setter,
+// the `'a ` of `'a m(&self) -> R`. It prints nothing when fn writes none.
+func (p *Printer) printMemberLifetime(fn *ast.FuncTypeAnn) {
+	if fn.Lifetime != nil {
+		p.printLifetimeAnn(fn.Lifetime)
+		p.writeString(" ")
 	}
 }
 

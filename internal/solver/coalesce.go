@@ -2178,11 +2178,11 @@ func equalObjElem(a, b soltype.ObjTypeElem, ctx *alphaCtx) bool {
 		// ThrowsOrNever reads both sides through the nil-is-never collapse, so two getters
 		// differing only in whether the clause was written compare equal.
 		b, ok := b.(*soltype.GetterElem)
-		return ok && equalSelfParam(a.SelfParam, b.SelfParam, ctx) && equalTypeWith(a.Type, b.Type, ctx) &&
+		return ok && ctx.sameLifetime(a.Lt, b.Lt) && equalSelfParam(a.SelfParam, b.SelfParam, ctx) && equalTypeWith(a.Type, b.Type, ctx) &&
 			equalTypeWith(a.ThrowsOrNever(), b.ThrowsOrNever(), ctx)
 	case *soltype.SetterElem:
 		b, ok := b.(*soltype.SetterElem)
-		return ok && equalSelfParam(a.SelfParam, b.SelfParam, ctx) && equalTypeWith(a.Param.Type, b.Param.Type, ctx) &&
+		return ok && ctx.sameLifetime(a.Lt, b.Lt) && equalSelfParam(a.SelfParam, b.SelfParam, ctx) && equalTypeWith(a.Param.Type, b.Param.Type, ctx) &&
 			equalTypeWith(a.ThrowsOrNever(), b.ThrowsOrNever(), ctx)
 	case *soltype.ConstructorElem:
 		b, ok := b.(*soltype.ConstructorElem)

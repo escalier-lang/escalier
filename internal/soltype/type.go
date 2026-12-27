@@ -548,6 +548,9 @@ type GetterElem struct {
 	// Throws is the type reading this property may raise, the twin of FuncType.Throws
 	// and covariant like it. Nil reads as `never`, so the zero value is non-throwing.
 	Throws Type
+	// Lt is the getter's lifetime, written `'a get x(&self) -> T`. It bounds the borrows a
+	// read may reach, the twin of FuncType.Lt. Nil reads as 'static.
+	Lt Lifetime
 }
 
 // ThrowsOrNever returns the type reading e may raise, resolving the nil shorthand to the
@@ -579,6 +582,15 @@ type SetterElem struct {
 	// Param is contravariant. What a write raises flows out to the writer, just as what a
 	// getter raises flows out to the reader. Nil reads as `never`.
 	Throws Type
+	// Lt is the setter's lifetime, written `'a set x(&mut self, v: T)`. It bounds the borrows
+	// a write may reach, the twin of FuncType.Lt. Nil reads as 'static.
+	Lt Lifetime
+}
+
+// AccessorLifetime returns the function type whose only content is lt, the lifetime of a
+// getter or a setter. A caller compares or visits it to treat lt as a function's lifetime.
+func AccessorLifetime(lt Lifetime) *FuncType {
+	return &FuncType{Ret: &UndefinedType{}, Lt: lt}
 }
 
 // ThrowsOrNever returns the type writing e may raise, resolving the nil shorthand to the
@@ -1804,9 +1816,9 @@ func levelOfElem(e ObjTypeElem) int {
 		}
 		return m
 	case *GetterElem:
-		return max(selfLevel(e.SelfParam), LevelOf(e.Type), throwsLevel(e.Throws))
+		return max(selfLevel(e.SelfParam), LevelOf(e.Type), throwsLevel(e.Throws), LevelOfLifetime(e.Lt))
 	case *SetterElem:
-		return max(selfLevel(e.SelfParam), LevelOf(e.Param.Type), throwsLevel(e.Throws))
+		return max(selfLevel(e.SelfParam), LevelOf(e.Param.Type), throwsLevel(e.Throws), LevelOfLifetime(e.Lt))
 	case *ConstructorElem:
 		m := 0
 		for _, sig := range e.Signatures {

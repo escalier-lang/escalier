@@ -128,10 +128,10 @@ func (v *omittedLifetimeFinder) EnterTypeAnn(t ast.TypeAnn) bool {
 	case *ast.RefTypeAnn:
 		v.found = t.Lifetime == nil
 	case *ast.ObjectTypeAnn:
-		// A getter, a setter and a `new` signature have no lifetime to leave out.
+		// A call signature and a `new` signature have no lifetime to leave out.
 		for _, elem := range t.Elems {
 			switch elem := elem.(type) {
-			case *ast.GetterTypeAnn, *ast.SetterTypeAnn, *ast.ConstructorTypeAnn, *ast.CallableTypeAnn:
+			case *ast.ConstructorTypeAnn, *ast.CallableTypeAnn:
 			default:
 				elem.Accept(v)
 			}

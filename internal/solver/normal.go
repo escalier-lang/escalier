@@ -1744,7 +1744,7 @@ func (c *Context) meetObjElem(a, b soltype.ObjTypeElem) (soltype.ObjTypeElem, bo
 		if !ok {
 			return nil, false
 		}
-		if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) {
+		if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) || !ltEqual(a.Lt, b.Lt) {
 			return nil, false
 		}
 		// A getter reads its property, so both Type and Throws are covariant outputs
@@ -1754,6 +1754,7 @@ func (c *Context) meetObjElem(a, b soltype.ObjTypeElem) (soltype.ObjTypeElem, bo
 			SelfParam: a.SelfParam,
 			Type:      c.meetTypes(a.Type, b.Type),
 			Throws:    c.meetThrowsTypes(a.Throws, b.Throws),
+			Lt:        a.Lt,
 		}, true
 	case *soltype.SetterElem:
 		b, ok := b.(*soltype.SetterElem)
@@ -1819,7 +1820,7 @@ func (c *Context) joinObjElem(a, b soltype.ObjTypeElem) (soltype.ObjTypeElem, bo
 		if !ok {
 			return nil, false
 		}
-		if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) {
+		if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) || !ltEqual(a.Lt, b.Lt) {
 			return nil, false
 		}
 		return &soltype.GetterElem{
@@ -1827,6 +1828,7 @@ func (c *Context) joinObjElem(a, b soltype.ObjTypeElem) (soltype.ObjTypeElem, bo
 			SelfParam: a.SelfParam,
 			Type:      c.joinTypes(a.Type, b.Type),
 			Throws:    c.joinThrowsTypes(a.Throws, b.Throws),
+			Lt:        a.Lt,
 		}, true
 	}
 	return nil, false
@@ -1937,9 +1939,9 @@ func (c *Context) fuseSignatureSets(
 // meetFuncs uses. When the written values agree the outputs meet, and when the
 // raises agree the written values join. A pair that agrees on neither has no single
 // setter that states both, the same reason meetFuncs keeps two arrows apart, so it
-// bails. The receivers must be equal, since one setter cannot say which it takes.
+// bails. The receivers and the lifetimes must be equal, since one setter carries one of each.
 func (c *Context) meetSetters(a, b *soltype.SetterElem) (soltype.ObjTypeElem, bool) {
-	if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) {
+	if !equalSelfParam(a.SelfParam, b.SelfParam, &alphaCtx{}) || !ltEqual(a.Lt, b.Lt) {
 		return nil, false
 	}
 	if equalType(a.Param.Type, b.Param.Type) {
@@ -1948,6 +1950,7 @@ func (c *Context) meetSetters(a, b *soltype.SetterElem) (soltype.ObjTypeElem, bo
 			SelfParam: a.SelfParam,
 			Param:     a.Param,
 			Throws:    c.meetThrowsTypes(a.Throws, b.Throws),
+			Lt:        a.Lt,
 		}, true
 	}
 	if equalType(orNever(a.Throws), orNever(b.Throws)) {
@@ -1956,6 +1959,7 @@ func (c *Context) meetSetters(a, b *soltype.SetterElem) (soltype.ObjTypeElem, bo
 			SelfParam: a.SelfParam,
 			Param:     a.Param.WithType(c.joinTypes(a.Param.Type, b.Param.Type)),
 			Throws:    a.Throws,
+			Lt:        a.Lt,
 		}, true
 	}
 	return nil, false

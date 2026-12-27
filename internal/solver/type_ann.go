@@ -450,8 +450,9 @@ func (l *objAnnLowering) lower(elem ast.ObjTypeAnnElem) (soltype.ObjTypeElem, bo
 		// The value read and what reading it raises both come from the one resolved
 		// signature. An absent `throws` clause leaves the signature's Throws nil, and nil is
 		// the `never` shorthand GetterElem uses too, so it carries over with no special case.
+		lt := l.c.funcAnnLifetime(elem.Fn, l.lvl)
 		sig := l.c.mustResolveFuncTypeAnn(l.scope, elem.Fn, elem.Receiver, l.lvl)
-		return &soltype.GetterElem{Name: name, Type: sig.Ret, Throws: sig.Throws}, true
+		return &soltype.GetterElem{Name: name, Type: sig.Ret, Throws: sig.Throws, Lt: lt}, true
 	case *ast.SetterTypeAnn:
 		name, ok := l.c.annKeyName(l.scope, elem.Name)
 		if !ok {
@@ -462,6 +463,7 @@ func (l *objAnnLowering) lower(elem ast.ObjTypeAnnElem) (soltype.ObjTypeElem, bo
 		if invalidSetterReceiver(elem.Receiver) {
 			l.c.report(&SetterReceiverError{Name: name, Member: elem})
 		}
+		lt := l.c.funcAnnLifetime(elem.Fn, l.lvl)
 		sig := l.c.mustResolveFuncTypeAnn(l.scope, elem.Fn, elem.Receiver, l.lvl)
 		// A well-formed setter declares exactly one value parameter beyond the receiver, the
 		// value being assigned. Report any other count and then build the element from the
@@ -474,7 +476,7 @@ func (l *objAnnLowering) lower(elem ast.ObjTypeAnnElem) (soltype.ObjTypeElem, bo
 		if len(sig.Params) > 0 {
 			param = sig.Params[0]
 		}
-		return &soltype.SetterElem{Name: name, Param: param, Throws: sig.Throws}, true
+		return &soltype.SetterElem{Name: name, Param: param, Throws: sig.Throws, Lt: lt}, true
 	case *ast.ConstructorTypeAnn:
 		if l.sawCtor {
 			l.c.report(&DuplicateConstructorSignatureError{Ctor: elem})
@@ -1414,7 +1416,8 @@ func (c *checker) resolveFuncValueTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, lvl
 }
 
 // funcAnnLifetime returns the lifetime of the function ta declares, as a `fn` type or as a
-// method of an object type. It is the written one, the `'a` of `'a fn () -> R` or of
+// method, a getter or a setter of an object type. It is the written one, the `'a` of
+// `'a fn () -> R` or of
 // `{'a m(&self) -> R}`, or the one elidedFuncLifetime picks when none is written. A written
 // lifetime names one of the enclosing scope, so call this before resolveFuncTypeAnn opens the
 // annotation's own lifetime scope.

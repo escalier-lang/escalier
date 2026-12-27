@@ -800,9 +800,9 @@ func stripSelfReceiver(elem soltype.ObjTypeElem) soltype.ObjTypeElem {
 		}
 		return &soltype.MethodElem{Name: e.Name, Signatures: sigs, Static: e.Static}
 	case *soltype.GetterElem:
-		return &soltype.GetterElem{Name: e.Name, Type: e.Type, Throws: e.Throws}
+		return &soltype.GetterElem{Name: e.Name, Type: e.Type, Throws: e.Throws, Lt: e.Lt}
 	case *soltype.SetterElem:
-		return &soltype.SetterElem{Name: e.Name, Param: e.Param, Throws: e.Throws}
+		return &soltype.SetterElem{Name: e.Name, Param: e.Param, Throws: e.Throws, Lt: e.Lt}
 	default:
 		return elem
 	}

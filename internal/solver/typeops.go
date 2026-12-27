@@ -692,9 +692,9 @@ func (e *typeEvaluator) reduceElem(el soltype.ObjTypeElem) soltype.ObjTypeElem {
 	case *soltype.PropertyElem:
 		return &soltype.PropertyElem{Name: el.Name, Type: e.reduce(el.Type), Optional: el.Optional, Readonly: el.Readonly}
 	case *soltype.GetterElem:
-		return &soltype.GetterElem{Name: el.Name, SelfParam: el.SelfParam, Type: e.reduce(el.Type), Throws: e.reduceThrows(el.Throws)}
+		return &soltype.GetterElem{Name: el.Name, SelfParam: el.SelfParam, Type: e.reduce(el.Type), Throws: e.reduceThrows(el.Throws), Lt: el.Lt}
 	case *soltype.SetterElem:
-		return &soltype.SetterElem{Name: el.Name, SelfParam: el.SelfParam, Param: el.Param.WithType(e.reduce(el.Param.Type)), Throws: e.reduceThrows(el.Throws)}
+		return &soltype.SetterElem{Name: el.Name, SelfParam: el.SelfParam, Param: el.Param.WithType(e.reduce(el.Param.Type)), Throws: e.reduceThrows(el.Throws), Lt: el.Lt}
 	default:
 		return el
 	}

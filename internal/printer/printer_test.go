@@ -1070,6 +1070,9 @@ func TestPrintMemberTypeAnnotations(t *testing.T) {
 		{"setter with plain receiver", "{set a(&self, v: number)}", "{\n    set a(&self, v: number)\n}"},
 		{"shared borrow with lifetime", "{f<'a>(&'a self) -> number}", "{\n    f<'a>(&'a self) -> number\n}"},
 		{"mutable borrow with lifetime", "{f<'a>(&'a mut self) -> number}", "{\n    f<'a>(&'a mut self) -> number\n}"},
+		{"method with a lifetime", "{'a f(&self) -> number}", "{\n    'a f(&self) -> number\n}"},
+		{"getter with a lifetime", "{'a get v(&self) -> number}", "{\n    'a get v(&self) -> number\n}"},
+		{"setter with a lifetime", "{'a set v(&mut self, v: number)}", "{\n    'a set v(&mut self, v: number)\n}"},
 		{"consuming receiver", "{f(self) -> number}", "{\n    f(self) -> number\n}"},
 		{"mutable consuming receiver", "{f(mut self, x: number) -> number}", "{\n    f(mut self, x: number) -> number\n}"},
 		// An accessor that writes no receiver still prints one, so the rendered form is the
