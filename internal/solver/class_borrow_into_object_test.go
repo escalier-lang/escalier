@@ -49,32 +49,49 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			n(&self) -> number { return self.p.x },
 		}
 	`
-	const iface = "interface I { m(&self) -> number }\n"
+	const iface = `
+		interface I { m(&self) -> number }
+	`
 	const kept = "the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"StoredThroughAnInterface": {
-			src:  holder + iface + "declare var sink: I\nfn f(p: &{x: number}) -> undefined { sink = Holder(p) }",
+			src: holder + iface + `
+				declare var sink: I
+				fn f(p: &{x: number}) -> undefined { sink = Holder(p) }
+			`,
 			want: []string{kept},
 		},
 		"AStaticBorrow": {
-			src: holder + iface + "declare var sink: I\nfn f(p: &'static {x: number}) -> undefined { sink = Holder(p) }",
+			src: holder + iface + `
+				declare var sink: I
+				fn f(p: &'static {x: number}) -> undefined { sink = Holder(p) }
+			`,
 		},
 		"ReturnedAsAnInterface": {
-			src:  holder + iface + "fn f(p: &{x: number}) -> I { return Holder(p) }",
+			src: holder + iface + `
+				fn f(p: &{x: number}) -> I { return Holder(p) }
+			`,
 			want: []string{kept},
 		},
 		"PassedAsAnInterface": {
-			src:  holder + iface + "declare fn take(t: &I) -> number\nfn f(p: &{x: number}) -> number { return take(&Holder(p)) }",
+			src: holder + iface + `
+				declare fn take(t: &I) -> number
+				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
+			`,
 			want: []string{kept},
 		},
 		"PassedAsAnInlineType": {
-			src: holder + "declare fn take(t: &{m(&self) -> number, ...}) -> number\nfn f(p: &{x: number}) -> number { return take(&Holder(p)) }",
+			src: holder + `
+				declare fn take(t: &{m(&self) -> number, ...}) -> number
+				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
+			`,
 		},
 		"ALocalWrittenAfterTheStore": {
-			src: holder + iface + `declare var sink: I
+			src: holder + iface + `
+				declare var sink: I
 				fn f() -> number {
 					val mut o = {x: 1}
 					sink = Holder(&o)
@@ -85,32 +102,55 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 			want: []string{"cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ABorrowInATypeArgument": {
-			src:  box + iface + "declare var sink: I\nfn f(p: &{x: number}) -> undefined { sink = Box(p) }",
+			src: box + iface + `
+				declare var sink: I
+				fn f(p: &{x: number}) -> undefined { sink = Box(p) }
+			`,
 			want: []string{kept},
 		},
 		// The interface's type argument shows the borrow, so the call does not hide it.
 		"ABorrowTheInterfaceShows": {
-			src: shown + "declare fn take(t: Get<&{x: number}>) -> number\nfn f(p: &{x: number}) -> number { return take(Cell(p)) }",
+			src: shown + `
+				declare fn take(t: Get<&{x: number}>) -> number
+				fn f(p: &{x: number}) -> number { return take(Cell(p)) }
+			`,
 		},
 		"ABorrowAGenericCalleeShows": {
-			src: shown + "declare fn take<T>(t: Get<T>) -> number\nfn f(p: &{x: number}) -> number { return take(Cell(p)) }",
+			src: shown + `
+				declare fn take<T>(t: Get<T>) -> number
+				fn f(p: &{x: number}) -> number { return take(Cell(p)) }
+			`,
 		},
 		"OneBorrowShownAndOneHidden": {
-			src:  shown + "declare fn take(t: Get<&{x: number}>) -> number\nfn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }",
+			src: shown + `
+				declare fn take(t: Get<&{x: number}>) -> number
+				fn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }
+			`,
 			want: []string{kept},
 		},
 		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
 		// of `sink` does not show it.
 		"AMethodThatReturnsTheBorrow": {
-			src:  peeker + "interface P { peek(&self) -> &{x: number}, n(&self) -> number }\ndeclare var sink: P\nfn f(p: &{x: number}) -> undefined { sink = Peeker(p) }",
+			src: peeker + `
+				interface P { peek(&self) -> &{x: number}, n(&self) -> number }
+				declare var sink: P
+				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
+			`,
 			want: []string{kept},
 		},
 		"AMethodThatReturnsTheBorrowInAClass": {
-			src:  peeker + "interface P { wrap(&self) -> Cell<&{x: number}>, n(&self) -> number }\ndeclare var sink: P\nfn f(p: &{x: number}) -> undefined { sink = Peeker(p) }",
+			src: peeker + `
+				interface P { wrap(&self) -> Cell<&{x: number}>, n(&self) -> number }
+				declare var sink: P
+				fn f(p: &{x: number}) -> undefined { sink = Peeker(p) }
+			`,
 			want: []string{kept},
 		},
 		"AnOwnedTypeArgument": {
-			src: box + iface + "declare var sink: I\nfn f(n: number) -> undefined { sink = Box(n) }",
+			src: box + iface + `
+				declare var sink: I
+				fn f(n: number) -> undefined { sink = Box(n) }
+			`,
 		},
 	}
 	for name, tt := range tests {
@@ -138,8 +178,14 @@ func TestInferAClassInstanceReturnedAsAnObjectType(t *testing.T) {
 // An array of borrows fills an iterable whose element type writes the borrow.
 func TestAnArrayOfBorrowsFillsAnIterable(t *testing.T) {
 	tests := map[string]string{
-		"WrittenElement": "declare fn eat(t: Iterable<&{x: number}>) -> number\nfn f(ps: Array<&{x: number}>) -> number { return eat(ps) }",
-		"GenericElement": "declare fn eat<T>(t: Iterable<T>) -> number\nfn f(ps: Array<&{x: number}>) -> number { return eat(ps) }",
+		"WrittenElement": `
+			declare fn eat(t: Iterable<&{x: number}>) -> number
+			fn f(ps: Array<&{x: number}>) -> number { return eat(ps) }
+		`,
+		"GenericElement": `
+			declare fn eat<T>(t: Iterable<T>) -> number
+			fn f(ps: Array<&{x: number}>) -> number { return eat(ps) }
+		`,
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
