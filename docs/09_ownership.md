@@ -379,15 +379,11 @@ elided `&` does:
   lifetime, and the body's returns bound it, so a returned parameter ties the
   result to the argument. A signature with no input lifetime has nothing to
   borrow from, so its elided return type is `'static`.
-- In a module-level binding's annotation, a class field, an interface, or a type
-  alias, the lifetime is `'static`, and the slot holds only functions that borrow
-  nothing. A field or an element type inside one of those is `'static` too.
-  A closure rejected by an interface or a type alias is reported against the
-  declaration that leaves the lifetime out. An interface or a type alias that
-  declares a lifetime, as in `interface I<'a> {'a m(&self) -> number}`, lets each
-  use choose how long the borrows live.
-  A class instance that holds a borrow fills an interface's method only when the
-  borrow is `'static`, unless the interface's type arguments write the borrow.
+- In a module-level binding's annotation or a class field, the lifetime is
+  `'static`, and the slot holds only functions that borrow nothing. A field or an
+  element type inside one of those is `'static` too.
+- In an interface or a type alias, the lifetime is the declaration's own. See
+  [Interface and type alias lifetimes](#interface-and-type-alias-lifetimes).
 - In an annotation inside a body, the lifetime is fresh, as an elided `&` is.
 
 ```esc
@@ -515,6 +511,36 @@ A lifetime a function names is in scope in the closures written in its body. In
 `fn (g: 'a fn () -> undefined) { p.cb = g }` checks, and the same closure with
 `g: fn () -> undefined` suggests `` write `g: 'a fn () -> undefined` to keep it ``.
 A closure that declares its own `<'a>` hides the enclosing `'a`.
+
+#### Interface and type alias lifetimes
+
+An interface or a type alias whose values can hold a borrow has a lifetime that
+bounds every borrow such a value holds. The declaration can name it, or leave it
+out:
+
+```esc
+interface Counter { count(&self) -> number }
+interface Named<'a> { 'a count(&self) -> number }   // the same type, with the lifetime named
+interface Point { x: number }                       // no lifetime, since it holds no borrow
+```
+
+A method, a function type or a `&` that the body writes with no lifetime takes the
+declaration's. When the declaration names several lifetimes, one written with none
+is `'static`, since nothing says which one bounds it.
+
+A reference may write the lifetime, as `Counter<'a>` or `Counter<'static>`. Left
+out, it is filled in the way a function type's is:
+
+```esc
+declare fn read(c: &Counter) -> number              // lasts for the call
+declare fn watch(p: &{x: number}) -> Counter        // holds the borrow of p
+declare var current: Counter                        // Counter<'static>
+
+fn keep(c: Counter<'static>) { current = c }        // a parameter that outlives the call
+```
+
+An interface or a type alias from the standard library or a `.d.ts` file has no
+lifetime of its own. Its methods and function types are `'static`.
 
 ## Partial moves
 
@@ -762,7 +788,7 @@ Specified above but not yet enforced:
   borrows to it later is rejected until the slot is annotated with a function
   type.
 - **Callbacks inside a `.d.ts` interface.** A callback property or a method of
-  an interface converts to one with no lifetime, which an interface reads as `'static`. A
+  an interface converts to one with no lifetime, which is `'static` there. A
   closure that borrows a local is rejected there even when the callee only
   calls it during the call.
 - **Retained closures reached indirectly.** A closure is found in a parameter

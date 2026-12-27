@@ -356,11 +356,11 @@ type FuncType struct {
 }
 
 // ElidedLifetime is a place in an interface or a type alias that writes a function type or a
-// method with no lifetime, which reads as 'static there.
+// method with no lifetime, which reads as 'static there. That is so in a declaration with
+// several lifetime parameters and in the standard library.
 type ElidedLifetime struct {
 	Decl   string // the interface's or alias's name
-	Alias  bool   // whether Decl is a type alias rather than an interface
-	Stdlib bool   // whether the standard library declares Decl, so the program cannot edit it
+	Param  string // a lifetime parameter Decl declares, as `'a`, or "" for none
 	Method string // the method's name, or "" for a `fn` type
 }
 

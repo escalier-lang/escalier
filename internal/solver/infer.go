@@ -135,6 +135,11 @@ type checker struct {
 	// fnElision is the lifetime a function type written with no lifetime gets at the current
 	// position. elideFuncsAs sets it, and elidedFuncLifetime reads it.
 	fnElision funcElision
+	// declLt is the lifetime elideDecl gives, set by elideDeclAs.
+	declLt soltype.Lifetime
+	// impliedLts holds each fresh lifetime elidedAliasLifetime returned. A returned borrow
+	// written with no lifetime does not take one of these when another input lifetime exists.
+	impliedLts set.Set[soltype.Lifetime]
 	// elisionDecl is the interface or type alias whose body is being resolved, and nil outside
 	// one. elidedIn copies it onto each function type the body writes with no lifetime.
 	elisionDecl *soltype.ElidedLifetime

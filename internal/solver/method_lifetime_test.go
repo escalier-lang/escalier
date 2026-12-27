@@ -251,7 +251,7 @@ func TestAStoredMethodValueBindsItsLifetimesPerCall(t *testing.T) {
 						return [rb, rc]
 					}
 				}`,
-			want: map[string]string{"both": "fn <'a, 'b>(f: Cb, b: &'a {x: number}, c: &'b {x: number}) -> [&'a {x: number}, &'b {x: number}]"},
+			want: map[string]string{"both": "fn <'a, 'b, 'c>(f: Cb<'a>, b: &'b {x: number}, c: &'c {x: number}) -> [&'b {x: number}, &'c {x: number}]"},
 		},
 		{
 			// `'a` is the receiver's, so both calls read at the access's borrow and each

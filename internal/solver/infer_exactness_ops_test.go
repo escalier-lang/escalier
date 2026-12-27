@@ -154,7 +154,7 @@ func TestInferOperatorExactnessPropagates(t *testing.T) {
 				type ExactF = fn (a: number) -> string
 				type Result = Inexact<ExactF>
 			`,
-			wantSymbolic: "Inexact<ExactF>",
+			wantSymbolic: "<'a> Inexact<ExactF<'a>>",
 			wantExpanded: "fn (a: number, ...) -> string",
 		},
 		{
@@ -164,7 +164,7 @@ func TestInferOperatorExactnessPropagates(t *testing.T) {
 				type InexactF = fn (a: number, ...) -> string
 				type Result = Exact<InexactF>
 			`,
-			wantSymbolic: "Exact<InexactF>",
+			wantSymbolic: "<'a> Exact<InexactF<'a>>",
 			wantExpanded: "fn (a: number) -> string",
 		},
 	}
@@ -173,7 +173,7 @@ func TestInferOperatorExactnessPropagates(t *testing.T) {
 			nodes, ctx, errs := inferTypeNodes(t, tt.src)
 			require.Empty(t, errs)
 			result := nodes["Result"]
-			require.Equal(t, tt.wantSymbolic, soltype.Print(result))
+			require.Equal(t, tt.wantSymbolic, soltype.PrintAsScheme(result))
 			require.Equal(t, tt.wantExpanded, soltype.Print(expandAliasResidual(ctx, result)))
 		})
 	}
@@ -255,7 +255,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type F = fn (a: number) -> string
 				type Result = Inexact<F>
 			`,
-			wantSymbolic: "Inexact<F>",
+			wantSymbolic: "<'a> Inexact<F<'a>>",
 			wantExpanded: "fn (a: number, ...) -> string",
 		},
 		{
@@ -264,7 +264,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type F = fn (a: number, ...) -> string
 				type Result = Exact<F>
 			`,
-			wantSymbolic: "Exact<F>",
+			wantSymbolic: "<'a> Exact<F<'a>>",
 			wantExpanded: "fn (a: number) -> string",
 		},
 		{
@@ -275,7 +275,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type G = fn <T>(x: T) -> T
 				type Result = Inexact<G>
 			`,
-			wantSymbolic: "Inexact<G>",
+			wantSymbolic: "<'a> Inexact<G<'a>>",
 			wantExpanded: "fn <T>(x: T, ...) -> T",
 		},
 		{
@@ -286,7 +286,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type F = fn (a: number) -> string
 				type Result = Exact<Inexact<F>>
 			`,
-			wantSymbolic: "Exact<Inexact<F>>",
+			wantSymbolic: "<'a> Exact<Inexact<F<'a>>>",
 			wantExpanded: "fn (a: number) -> string",
 		},
 		{
@@ -296,7 +296,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type F = fn (a: number, ...) -> string
 				type Result = Inexact<Exact<F>>
 			`,
-			wantSymbolic: "Inexact<Exact<F>>",
+			wantSymbolic: "<'a> Inexact<Exact<F<'a>>>",
 			wantExpanded: "fn (a: number, ...) -> string",
 		},
 		{
@@ -348,7 +348,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 				type Point = {x: number}
 				type Result = Inexact<&mut Point>
 			`,
-			wantSymbolic: "Inexact<&mut Point>",
+			wantSymbolic: "<'a> Inexact<&'a mut Point>",
 			wantExpanded: "&mut {x: number, ...}",
 		},
 		{
@@ -428,7 +428,7 @@ func TestInferExactnessIntrinsics(t *testing.T) {
 			nodes, ctx, errs := inferTypeNodes(t, tt.src)
 			require.Empty(t, errs)
 			result := nodes["Result"]
-			require.Equal(t, tt.wantSymbolic, soltype.Print(result))
+			require.Equal(t, tt.wantSymbolic, soltype.PrintAsScheme(result))
 			require.Equal(t, tt.wantExpanded, soltype.Print(expandAliasResidual(ctx, result)))
 		})
 	}

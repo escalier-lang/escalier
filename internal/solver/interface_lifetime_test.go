@@ -61,11 +61,11 @@ func TestAnInterfaceDeclaresALifetime(t *testing.T) {
 				fn f<'a>(i: &I<'a>) -> number { return i.m() + i.n() }
 			`,
 		},
-		"AMissingArgument": {
+		"ALeftOutArgument": {
 			src: holder + `
 				declare fn take(t: &I) -> number
+				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
 			`,
-			want: []string{"9:25-9:26: interface `I` expects 1 lifetime arguments but got 0"},
 		},
 	}
 	for name, tt := range tests {

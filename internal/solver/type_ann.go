@@ -1025,7 +1025,11 @@ func (c *checker) resolveCondTypeAnn(scope *Scope, ta *ast.CondTypeAnn, lvl int)
 	}
 
 	c.inCondExtends = true
+	// The pattern describes what to match rather than what a value holds, so a function type in
+	// it matches a function that holds a borrow. A fresh lifetime sets no limit on one.
+	restore := c.elideFuncsAs(elideFresh)
 	extends, ok := c.resolveTypeAnn(condScope, ta.Extends, lvl)
+	restore()
 	if !ok {
 		extends = c.freshAt(lvl)
 	}
@@ -1676,11 +1680,20 @@ func (c *checker) resolveLifetimeAnn(node ast.LifetimeAnnNode, lvl int) soltype.
 }
 
 // resolveBorrowLifetime resolves the lifetime of the borrow annotation ta. A borrow that
-// a return type writes with no lifetime takes the one elision gives it, and any other
-// resolves through resolveLifetimeAnn.
+// a return type writes with no lifetime takes the one elision gives it. One that the body of an
+// interface or a type alias writes so takes that declaration's lifetime, or 'static when the
+// declaration has several. Any other resolves through resolveLifetimeAnn.
 func (c *checker) resolveBorrowLifetime(ta *ast.RefTypeAnn, lvl int) soltype.Lifetime {
 	if ta.Lifetime == nil && c.retLts != nil {
 		return c.returnBorrowLifetime(ta, lvl)
+	}
+	if ta.Lifetime == nil && c.fnElision == elideDecl {
+		return c.declLt
+	}
+	if ta.Lifetime == nil && c.fnElision == elideStatic && c.elisionDecl != nil && c.elisionDecl.Param != "" {
+		// A fresh lifetime would be one that no reference names, so nothing would track the
+		// borrow through a value of the declared type.
+		return soltype.Static
 	}
 	return c.resolveLifetimeAnn(ta.Lifetime, lvl)
 }

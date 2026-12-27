@@ -352,7 +352,7 @@ func TestSetDifferenceOverABorrow(t *testing.T) {
 			// name, since the difference is taken over what the name stands for.
 			name: "AliasNamingABorrow",
 			src:  `type Result<T> = Exclude<T, Handle>`,
-			want: "t6 & ~Handle",
+			want: "t6 & ~Handle<'a>",
 		},
 		{
 			// A borrow inside an atom is a field of the object the negated part names.

@@ -88,7 +88,7 @@ func TestAMemberResolvesThroughAnAliasOrTypeof(t *testing.T) {
 				val r = c["plain"]
 			`,
 			binding: "r",
-			want:    "fn (n: number) -> number",
+			want:    "'static fn (n: number) -> number",
 		},
 		{
 			// A borrow the expansion uncovers is peeled, so the alias reads the way the

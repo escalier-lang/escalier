@@ -46,6 +46,9 @@ type ltHolder struct {
 	output string
 	// span is the part's written type, which an error about the part blames.
 	span ast.Span
+	// static is the type to write in place of an input's reference to an interface or a type
+	// alias that leaves the lifetime out, as `I<'static>`. It is empty for any other input.
+	static string
 }
 
 // snapshotWrittenLifetimes collects the lifetimes the written parts of sig hold, given the
@@ -78,7 +81,11 @@ func (c *checker) snapshotWrittenLifetimes(
 			if _, seen := w.holders[lv]; !seen {
 				w.order = append(w.order, lv)
 			}
-			w.holders[lv] = append(w.holders[lv], h)
+			held := h
+			if h.input != "" {
+				held.static = c.staticAliasRef(t, lv)
+			}
+			w.holders[lv] = append(w.holders[lv], held)
 		}
 	}
 	if self != nil && recv != nil {
@@ -114,6 +121,42 @@ func (c *checker) snapshotWrittenLifetimes(
 	}
 	return w
 }
+
+// staticAliasRef returns the reference in t that took lv as its lifetime without writing it,
+// rendered with 'static in lv's place, or "" when t has none.
+func (c *checker) staticAliasRef(t soltype.Type, lv *soltype.LifetimeVar) string {
+	if !c.impliedLts.Contains(lv) {
+		return ""
+	}
+	v := &aliasRefFinder{lt: lv}
+	t.Accept(v, soltype.Positive)
+	if v.found == nil {
+		return ""
+	}
+	ref := *v.found
+	ref.LifetimeArgs = slices.Clone(ref.LifetimeArgs)
+	for i, a := range ref.LifetimeArgs {
+		if a == soltype.Lifetime(lv) {
+			ref.LifetimeArgs[i] = soltype.Static
+		}
+	}
+	return soltype.Print(&ref)
+}
+
+// aliasRefFinder records the first reference it visits that has lt as a lifetime argument.
+type aliasRefFinder struct {
+	lt    soltype.Lifetime
+	found *soltype.AliasType
+}
+
+func (v *aliasRefFinder) EnterType(t soltype.Type, _ soltype.Polarity) soltype.EnterResult {
+	if ref, ok := t.(*soltype.AliasType); ok && v.found == nil && slices.Contains(ref.LifetimeArgs, v.lt) {
+		v.found = ref
+	}
+	return soltype.EnterResult{SkipChildren: v.found != nil}
+}
+
+func (*aliasRefFinder) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
 
 // checkWrittenLifetimes reports each outlives relation the body requires between two
 // lifetimes of the written signature w describes that the resolved signature does not
@@ -210,7 +253,7 @@ func (w *writtenLifetimes) widenedError(sub, super *soltype.LifetimeVar) *Writte
 func (w *writtenLifetimes) keptForStaticError(lt *soltype.LifetimeVar) *WrittenLifetimeKeptForStaticError {
 	for _, h := range w.holders[lt] {
 		if h.input != "" {
-			return &WrittenLifetimeKeptForStaticError{From: h.input, At: h.span}
+			return &WrittenLifetimeKeptForStaticError{From: h.input, Static: h.static, At: h.span}
 		}
 	}
 	return nil
@@ -331,17 +374,24 @@ func (c *writtenLifetimeCollector) add(lt soltype.Lifetime) {
 // WrittenLifetimeKeptForStaticError reports a body that keeps a borrow an input of a
 // written signature holds for the whole program, as a store into a module-level binding
 // does, where the signature leaves the borrow's lifetime unnamed. From names the input,
-// quoted as `'p'`, or "the receiver". At is the span of the input's written type.
+// quoted as `'p'`, or "the receiver". Static is the type to write instead when an interface or
+// a type alias holds the borrow, as `I<'static>`, and is empty when the signature writes the
+// borrow itself. At is the span of the input's written type.
 type WrittenLifetimeKeptForStaticError struct {
-	From string
-	At   ast.Span
+	From   string
+	Static string
+	At     ast.Span
 }
 
 func (*WrittenLifetimeKeptForStaticError) isSolverError()        {}
 func (e *WrittenLifetimeKeptForStaticError) Span() ast.Span      { return e.At }
 func (e *WrittenLifetimeKeptForStaticError) Related() []ast.Span { return nil }
 func (e *WrittenLifetimeKeptForStaticError) Message() string {
-	return "the body keeps " + e.From + " for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"
+	fix := "write `'static` on its borrow"
+	if e.Static != "" {
+		fix = "write `" + e.Static + "`"
+	}
+	return "the body keeps " + e.From + " for the whole program, but the signature does not write its lifetime; " + fix
 }
 
 // WrittenLifetimeWidenedError reports a body that makes a borrow an input of a written

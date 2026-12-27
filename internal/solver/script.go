@@ -210,6 +210,7 @@ func (c *checker) bindScriptAlias(scope *Scope, lvl int, decl *ast.TypeDecl) {
 	prevBuilding := c.ctx.buildingAliases
 	c.ctx.buildingAliases = set.FromSlice([]string{sh.qname})
 	c.deferArgBounds = true
+	c.bindDeclLifetimes(typeShells(shells, nil))
 	c.inferAliasBody(sh)
 	c.deferArgBounds = false
 	c.checkProductive(shells)

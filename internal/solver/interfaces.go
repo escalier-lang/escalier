@@ -39,6 +39,8 @@ type interfaceShell struct {
 	// parameter's bound resolved in it, and the body does too, so all three share one variable
 	// per name.
 	namedLts map[string]*soltype.LifetimeVar
+	// declLt is the lifetime bindDeclLifetimes gave the interface, or nil for none.
+	declLt soltype.Lifetime
 	// ns is the interface's dep_graph namespace. The body resolves a bare
 	// reference against it first, so a namespaced interface reaches a sibling.
 	ns string
@@ -78,7 +80,10 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 	var typeParams []*soltype.TypeParam
 	if len(first.TypeParams) > 0 {
 		declScope = scope.Child()
+		// An argument carries its own lifetimes, so a bound accepts one that holds a borrow.
+		restore := c.elideFuncsAs(elideFresh)
 		typeParams = c.resolveTypeParams(declScope, lvl, first.TypeParams)
+		restore()
 	}
 	c.reportDuplicateLifetimeParams(first.LifetimeParams)
 	lifetimeParams := c.resolveLifetimeParams(lvl, first.LifetimeParams)
@@ -147,10 +152,10 @@ func (c *checker) preBindInterface(scope *Scope, lvl int, decls []*ast.Interface
 func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	defer markDeclOwnedLifetimes(sh.def)
 
-	// An interface describes values that may live for the whole program, so a function type
-	// written with no lifetime in a property's type holds no borrow.
-	defer c.elideFuncsAs(elideStatic)()
-	defer c.enterElisionDecl(sh.decls[0].Name, false)()
+	// Each place that names the interface picks the interface's lifetime, so a lifetime the
+	// body leaves out is that one.
+	defer c.elideDeclAs(sh.declLt)()
+	defer c.enterElisionDecl(sh.decls[0].Name, sh.decls[0].LifetimeParams)()
 	prevNS := c.classNamespace
 	c.classNamespace = sh.ns
 	defer func() { c.classNamespace = prevNS }()
@@ -186,14 +191,7 @@ func (c *checker) inferInterfaceBody(sh *interfaceShell) {
 	c.selfAlias = selfAlias
 	defer func() { c.selfAlias = savedSelfAlias }()
 	for _, decl := range sh.decls {
-		written := make([]ast.TypeAnn, 0, len(decl.Extends)+1)
-		for _, ext := range decl.Extends {
-			written = append(written, ext)
-		}
-		if decl.TypeAnn != nil {
-			written = append(written, decl.TypeAnn)
-		}
-		c.checkDeclLifetimes("interface declaration", decl.LifetimeParams, decl.TypeParams, written)
+		c.checkDeclLifetimes("interface declaration", decl.LifetimeParams, decl.TypeParams, interfaceAnns(decl))
 
 		for _, ext := range decl.Extends {
 			if parent, ok := c.resolveTypeAnn(sh.declScope, ext, sh.lvl); ok {

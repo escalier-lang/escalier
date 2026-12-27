@@ -200,22 +200,22 @@ func TestInferNegationOfBorrowResolves(t *testing.T) {
 		{
 			name: "SharedBorrowOfClass",
 			src:  "class Point { x: number }\ntype Result = ~&Point",
-			want: "~&Point",
+			want: "~&'a Point",
 		},
 		{
 			name: "MutBorrowOfObject",
 			src:  "type Result = ~&mut {x: number}",
-			want: "~&mut {x: number}",
+			want: "~&'a mut {x: number}",
 		},
 		{
 			name: "BorrowUnderUnion",
 			src:  "class Point { x: number }\ntype Result = ~(&Point | number)",
-			want: "~(&Point | number)",
+			want: "~(&'a Point | number)",
 		},
 		{
 			name: "BorrowUnderIntersection",
 			src:  "class Point { x: number }\ntype Result = ~(number & &Point)",
-			want: "~(number & &Point)",
+			want: "~(number & &'a Point)",
 		},
 		{
 			// The complement names one particular borrow, so the lifetime is what says
