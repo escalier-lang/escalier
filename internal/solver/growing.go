@@ -2,6 +2,7 @@ package solver
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/escalier-lang/escalier/internal/graph"
 	"github.com/escalier-lang/escalier/internal/set"
@@ -78,35 +79,28 @@ func (c *Context) withoutGeneralizing(f func()) {
 // comparesGrowingAliases reports whether both sides name an alias at their top level and at least
 // one of those aliases is growing.
 func (c *Context) comparesGrowingAliases(sub, super soltype.Type) bool {
-	subRefs, superRefs := topLevelAliases(sub), topLevelAliases(super)
-	if len(subRefs) == 0 || len(superRefs) == 0 {
+	named := func(*soltype.AliasType) bool { return true }
+	if !anyTopLevelAlias(sub, named) || !anyTopLevelAlias(super, named) {
 		return false
 	}
-	for _, ref := range append(subRefs, superRefs...) {
-		if c.isGrowingAlias(ref.Name) {
-			return true
-		}
-	}
-	return false
+	growing := func(ref *soltype.AliasType) bool { return c.isGrowingAlias(ref.Name) }
+	return anyTopLevelAlias(sub, growing) || anyTopLevelAlias(super, growing)
 }
 
-// topLevelAliases returns t itself when it is an alias reference, and the references among its
-// members when it is a union or an intersection.
-func topLevelAliases(t soltype.Type) []*soltype.AliasType {
+// anyTopLevelAlias reports whether pred accepts an alias reference at the top level of t. That is t
+// itself when it is a reference, and the references among its members when it is a union or an
+// intersection.
+func anyTopLevelAlias(t soltype.Type, pred func(*soltype.AliasType) bool) bool {
 	var members []soltype.Type
 	switch t := t.(type) {
 	case *soltype.AliasType:
-		return []*soltype.AliasType{t}
+		return pred(t)
 	case *soltype.UnionType:
 		members = t.Types
 	case *soltype.IntersectionType:
 		members = t.Types
 	}
-	var refs []*soltype.AliasType
-	for _, m := range members {
-		refs = append(refs, topLevelAliases(m)...)
-	}
-	return refs
+	return slices.ContainsFunc(members, func(m soltype.Type) bool { return anyTopLevelAlias(m, pred) })
 }
 
 // generalizeGoal replaces every alias argument in sub and super with a placeholder. Structurally
