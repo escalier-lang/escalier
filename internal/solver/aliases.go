@@ -244,6 +244,7 @@ func (c *checker) inferAliasBody(sh *aliasShell) {
 	// An alias names a type for every place that writes it, so a function type written with
 	// no lifetime in its body holds no borrow, as it does in a module-level binding.
 	defer c.elideFuncsAs(elideStatic)()
+	defer c.enterElisionDecl(sh.decl.Name.Name, true)()
 	prevNS := c.classNamespace
 	c.classNamespace = sh.ns
 	defer func() { c.classNamespace = prevNS }()

@@ -436,6 +436,7 @@ func (l *objAnnLowering) lower(elem ast.ObjTypeAnnElem) (soltype.ObjTypeElem, bo
 		lt := l.methodLifetime(name, elem.Fn)
 		sig := l.c.mustResolveFuncTypeAnn(l.scope, elem.Fn, elem.Receiver, l.lvl)
 		sig.Lt = lt
+		sig.ElidedIn = l.c.elidedIn(lt, name)
 		return &soltype.MethodElem{
 			Name:       name,
 			Signatures: []*soltype.FuncType{sig},
@@ -1403,6 +1404,7 @@ func (c *checker) resolveFuncValueTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, lvl
 	t, ok := c.resolveFuncTypeAnn(scope, ta, nil, lvl)
 	if ft, isFn := t.(*soltype.FuncType); isFn {
 		ft.Lt = lt
+		ft.ElidedIn = c.elidedIn(lt, "")
 	}
 	return t, ok
 }

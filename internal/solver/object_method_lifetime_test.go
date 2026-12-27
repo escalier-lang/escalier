@@ -51,7 +51,7 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		},
 		"AnInterface": {
 			src:  "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number" + body,
-			want: []string{"this closure borrows `p`, but `take` keeps it for 'static; pass a function that borrows nothing"},
+			want: []string{"this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing"},
 		},
 		"AnAliasWithALifetimeParameter": {
 			src: "type I<'a> = {'a m(&self) -> number}\ndeclare fn take<'a>(t: &I<'a>) -> number" + body,
@@ -80,7 +80,7 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		// The interface's method holds no short borrow, and the parameter's may.
 		"AParameterIntoAnInterface": {
 			src:  "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{m(&self) -> number}) -> number { return take(t) }",
-			want: []string{"`t` may hold borrows that do not live for 'static, but `take` keeps it for 'static; pass a function that borrows nothing"},
+			want: []string{"`t` may hold borrows that do not live for 'static, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing"},
 		},
 		"AStaticParameterIntoAnInterface": {
 			src: "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{'static m(&self) -> number}) -> number { return take(t) }",
@@ -115,6 +115,49 @@ func TestAMethodThatRetainsAClosure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, _, errs := inferSource(t, decl+body)
 			require.Equal(t, want, errorMessagesOf(errs))
+		})
+	}
+}
+
+// A function type or a method with no lifetime in an interface or a type alias is 'static, so
+// the error names that declaration. A written 'static names what receives the function.
+func TestAnElidedLifetimeIsReportedAtItsDeclaration(t *testing.T) {
+	const object = "\ndeclare fn take(t: &I) -> number\nfn f(p: &{x: number}) -> number { return take(&{m: fn () { return p.x }}) }"
+	const callback = "\ndeclare fn take(t: I) -> number\nfn f(p: &{x: number}) -> number { return take(fn () { return p.x }) }"
+	const generic = "\ndeclare fn take(t: &I<number>) -> number\nfn f(p: &{x: number}) -> number { return take(&{m: fn () { return p.x }}) }"
+	tests := map[string]struct {
+		src  string
+		want string
+	}{
+		"InterfaceProperty": {
+			src:  "interface I { m: fn () -> number }" + object,
+			want: "this closure borrows `p`, but a function type in `I` has no lifetime, which means 'static there; pass a function that borrows nothing",
+		},
+		"InheritedMethod": {
+			src:  "interface Base { m(&self) -> number }\ninterface I extends Base {}" + object,
+			want: "this closure borrows `p`, but method `m` of `Base` has no lifetime, which means 'static there; pass a function that borrows nothing",
+		},
+		"GenericInterfaceMethod": {
+			src:  "interface I<T> { m(&self) -> T }" + generic,
+			want: "this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing",
+		},
+		"WrittenStatic": {
+			src:  "interface I { 'static m(&self) -> number }" + object,
+			want: "this closure borrows `p`, but `take` keeps it for 'static; pass a function that borrows nothing",
+		},
+		"AliasMethod": {
+			src:  "type I = {m(&self) -> number}" + object,
+			want: "this closure borrows `p`, but method `m` of `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter, as in `type I<'a> = {'a m(…) -> …}`",
+		},
+		"AliasOfAFunctionType": {
+			src:  "type I = fn () -> number" + callback,
+			want: "this closure borrows `p`, but a function type in `I` has no lifetime, which means 'static there; pass a function that borrows nothing, or give `I` a lifetime parameter `'a` and write `'a fn (…) -> …`",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, []string{tt.want}, errorMessagesOf(errs))
 		})
 	}
 }
