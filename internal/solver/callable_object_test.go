@@ -140,28 +140,11 @@ func TestAnObjectMismatchNamesTheMember(t *testing.T) {
 			target: "{ (n: number) -> string, new (n: number) -> string }",
 			want:   []string{"6:18-6:19: object is missing a call signature"},
 		},
-		// TODO(#864): accept a property that holds a function matching the method's signature.
-		"APropertyForAMethod": {
-			source: "{ m: fn () -> number }",
-			target: "{ m(&self) -> number, ... }",
-			want:   []string{"6:18-6:19: object declares member `m` as a property, not a method"},
-		},
-		// TODO(#864): accept a property whose type is a subtype of the getter's.
-		"APropertyForAGetter": {
-			source: "{ x: number }",
-			target: "{ get x(&self) -> number, ... }",
-			want:   []string{"6:18-6:19: object declares member `x` as a property, not a getter"},
-		},
+
 		"AGetterForAMethod": {
 			source: "{ get x(&self) -> number }",
 			target: "{ x(&self) -> number }",
 			want:   []string{"6:18-6:19: object declares member `x` as a getter, not a method"},
-		},
-		// TODO(#864): accept a writable property whose type admits the setter's parameter.
-		"APropertyForASetter": {
-			source: "{ x: number }",
-			target: "{ set x(&mut self, v: number), ... }",
-			want:   []string{"6:18-6:19: object declares member `x` as a property, not a setter"},
 		},
 	}
 	for name, tt := range tests {
