@@ -630,6 +630,10 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	fnScope := declScope.Child()
 	// A function type written with no lifetime in a parameter gets a fresh one.
 	defer c.elideFuncsAs(elideFresh)()
+	// Only this signature's own implied lifetimes decide what its returned borrow takes.
+	savedImplied := c.impliedLts
+	c.impliedLts = nil
+	defer func() { c.impliedLts = savedImplied }()
 	// An instance member binds `self` in its own scope and carries the receiver as its
 	// SelfParam. Both borrow at one lifetime, which a written `&'a self` resolves here in
 	// the member's named-lifetime scope, so the body's `self` and the signature agree with
