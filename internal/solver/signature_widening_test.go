@@ -95,7 +95,6 @@ func TestWrittenLifetimeWidened(t *testing.T) {
 // A borrow that a type parameter's bound holds is an input of the signature, so a body that
 // passes it to an output tied to another input is reported.
 func TestABoundsBorrowFlowsIntoAnotherLifetime(t *testing.T) {
-	const flows = "the bound of 'T' flows into the return type, but the return type borrows only from 'q'; name a lifetime and write it on the bound of 'T', on 'q' and on the return type"
 	tests := map[string]struct {
 		src  string
 		want []string
@@ -105,13 +104,13 @@ func TestABoundsBorrowFlowsIntoAnotherLifetime(t *testing.T) {
 				interface J { p: &{x: number} }
 				fn f<T: J>(x: T, q: &{x: number}) -> &{x: number} { return x.p }
 			`,
-			want: []string{"3:42-3:54: " + flows},
+			want: []string{"3:42-3:54: the bound of 'T' flows into the return type, but the return type borrows only from 'q'; name a lifetime and write it on the bound of 'T', on 'q' and on the return type"},
 		},
 		"ABorrowBound": {
 			src: `
 				fn f<T: &{x: number}>(x: T, q: &{x: number}) -> &{x: number} { return x }
 			`,
-			want: []string{"2:53-2:65: " + flows},
+			want: []string{"2:53-2:65: the bound of 'T' flows into the return type, but the return type borrows only from 'q'; name a lifetime and write it on the bound of 'T', on 'q' and on the return type"},
 		},
 		"AStoreIntoAParameter": {
 			src: `
