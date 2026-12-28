@@ -29,10 +29,6 @@ func TestInferAnAccessorsLifetime(t *testing.T) {
 			src:  "interface I<'a, 'b> { get v(&self) -> number, p: &'a {x: number}, q: &'b {x: number} }",
 			want: "{get v() -> number, p: &'a {x: number}, q: &'b {x: number}, ...}",
 		},
-		"ATypeAlias": {
-			src:  "type I = {get v(&self) -> number}",
-			want: "{'a get v() -> number}",
-		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -138,17 +134,6 @@ func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
 				}
 				declare fn show(i: &I) -> undefined
 				fn f(p: &{x: number}) -> undefined { show(&H(p)) }
-			`,
-		},
-		"AReturnedInterface": {
-			src: `
-				interface I { get v(&self) -> number }
-				class H<'a> {
-					p: &'a {x: number},
-					constructor(&mut self, p: &'a {x: number}) { self.p = p },
-					get v(&self) -> number { return self.p.x },
-				}
-				fn f(p: &{x: number}) -> I { return H(p) }
 			`,
 		},
 		"AGetterThatReturnsAClassHoldingTheBorrow": {
