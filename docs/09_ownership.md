@@ -87,6 +87,9 @@ type written outright, such as `&string`, is an error.
    read off an owned receiver yields the owned field. A method receiver and a
    destructuring pattern borrow without the `&`, so `line.start.norm()` and
    `val {start} = line` need nothing written.
+   An element read borrows the same way, so with `lines: &Array<Line>` the read
+   is written `&lines[0]`. An array may be too short to hold the element, so the
+   read is `&Line | undefined`.
 5. **Escape forces ownership and a lifetime.** A value that flows into storage
    outliving its current binding has its lifetime constrained to outlive the
    destination.
