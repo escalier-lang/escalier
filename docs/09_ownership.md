@@ -383,7 +383,9 @@ elided `&` does:
   alias, the lifetime is `'static`, and the slot holds only functions that borrow
   nothing. A field or an element type inside one of those is `'static` too.
   A closure rejected by an interface or a type alias is reported against the
-  declaration that leaves the lifetime out.
+  declaration that leaves the lifetime out. An interface or a type alias that
+  declares a lifetime, as in `interface I<'a> {'a m(&self) -> number}`, lets each
+  use choose how long the borrows live.
   A class instance that holds a borrow fills an interface's method only when the
   borrow is `'static`, unless the interface's type arguments write the borrow.
 - In an annotation inside a body, the lifetime is fresh, as an elided `&` is.

@@ -371,6 +371,8 @@ type lifetimeWalk struct {
 //
 //   - A borrow reports its own lifetime at base, then descends its referent, so a borrow of a
 //     borrow is reached.
+//   - A function reports its own lifetime at base, which bounds what it captured. Its
+//     parameters and return name what a call passes, so they are not descended.
 //   - An object descends each named property at base plus that name. A member that names no
 //     field of its own descends at base, attributing what it holds to the enclosing object.
 //     walkObjElem says which members those are.
@@ -406,6 +408,10 @@ func (w *lifetimeWalk) walk(t soltype.Type, base []placeSeg) {
 			w.visit(lv, base)
 		}
 		w.walk(t.Inner, base)
+	case *soltype.FuncType:
+		if lv, ok := t.Lt.(*soltype.LifetimeVar); ok {
+			w.visit(lv, base)
+		}
 	case *soltype.ObjectType:
 		for _, elem := range t.Elems {
 			prop, isProp := elem.(*soltype.PropertyElem)
@@ -477,11 +483,12 @@ func (w *lifetimeWalk) walkAlias(t *soltype.AliasType, base []placeSeg) {
 	}
 }
 
-// walkObjElem descends an object member that names no field of its own. Three hold data the
-// enclosing object exposes, so each is attributed to base: a getter's value, a spread's
-// source, and an index signature's value, which covers every key it admits rather than one. A
-// method, a setter, and a constructor hold their borrows in a signature the object does not
-// expose as data, so they contribute nothing.
+// walkObjElem descends an object member that names no field of its own. Four hold borrows the
+// enclosing object keeps, so each is attributed to base: a getter's value, a spread's source,
+// an index signature's value, which covers every key it admits rather than one, and the
+// lifetime of a method, which bounds what the method captured. The rest of a method's
+// signature, a setter, and a constructor name only what a call passes, so they contribute
+// nothing.
 func (w *lifetimeWalk) walkObjElem(elem soltype.ObjTypeElem, base []placeSeg) {
 	switch elem := elem.(type) {
 	case *soltype.GetterElem:
@@ -490,6 +497,12 @@ func (w *lifetimeWalk) walkObjElem(elem soltype.ObjTypeElem, base []placeSeg) {
 		w.walk(elem.Type, base)
 	case *soltype.MappedElem:
 		w.walk(elem.Value, base)
+	case *soltype.MethodElem:
+		for _, sig := range elem.Signatures {
+			if lv, ok := sig.Lt.(*soltype.LifetimeVar); ok {
+				w.visit(lv, base)
+			}
+		}
 	}
 }
 

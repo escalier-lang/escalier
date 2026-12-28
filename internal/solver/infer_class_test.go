@@ -494,7 +494,7 @@ func TestInferClassNonClassSuper(t *testing.T) {
 			class C implements Box<number, string> { value: number, constructor(&mut self) { self.value = 0 } }
 		`)
 		require.Len(t, errs, 1)
-		require.Equal(t, "3:23-3:42: type alias `Box` expects 1 type argument but got 2", msgWithSpan(t, errs[0]))
+		require.Equal(t, "3:23-3:42: interface `Box` expects 1 type argument but got 2", msgWithSpan(t, errs[0]))
 	})
 	t.Run("extends a type parameter applied to arguments", func(t *testing.T) {
 		// A type parameter carries no type arguments, so `T<X>` is doubly ill-formed. The

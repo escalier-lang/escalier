@@ -69,6 +69,10 @@ type AliasDef struct {
 	// an alias a `type` declaration wrote.
 	Enum bool
 
+	// Interface marks the alias preBindInterface registers for an `interface` declaration, so
+	// its arity diagnostics name it an interface.
+	Interface bool
+
 	// Receivers holds the receiver each method, getter, and setter of an `interface` body
 	// writes, nil for a member that writes none. Lowering a member to its object type drops
 	// the receiver, so this is where the `implements` check reads it. It is nil for an alias
@@ -191,6 +195,7 @@ func (c *checker) preBindAlias(scope *Scope, lvl int, decl *ast.TypeDecl, ns str
 		declScope = scope.Child()
 		typeParams = c.resolveTypeParams(declScope, lvl, decl.TypeParams)
 	}
+	c.reportDuplicateLifetimeParams(decl.LifetimeParams)
 	lifetimeParams := c.resolveLifetimeParams(lvl, decl.LifetimeParams)
 	aliasNamedLts := c.namedLifetimes
 	c.namedLifetimes = savedNamedLts
@@ -247,7 +252,7 @@ func (c *checker) inferAliasBody(sh *aliasShell) {
 	// An alias names a type for every place that writes it, so a function type written with
 	// no lifetime in its body holds no borrow, as it does in a module-level binding.
 	defer c.elideFuncsAs(elideStatic)()
-	defer c.enterElisionDecl(sh.decl.Name.Name, true)()
+	defer c.enterElisionDecl(sh.decl.Name, true)()
 	prevNS := c.classNamespace
 	c.classNamespace = sh.ns
 	defer func() { c.classNamespace = prevNS }()
@@ -270,6 +275,7 @@ func (c *checker) inferAliasBody(sh *aliasShell) {
 	quiet := c.errorWindow()
 	var body soltype.Type = c.freshAt(sh.lvl)
 	if sh.decl.TypeAnn != nil {
+		c.checkDeclLifetimes("type alias declaration", sh.decl.LifetimeParams, sh.decl.TypeParams, []ast.TypeAnn{sh.decl.TypeAnn})
 		// An object body describes the value sh.symbolOwner names, so the symbols its
 		// `readonly` properties mint are named after that value. resolveOwnedTypeAnn
 		// resolves any other body as resolveTypeAnn does.
@@ -312,6 +318,9 @@ func (c *checker) buildAliasInstance(scope *Scope, at *soltype.AliasType, ref *a
 		ltParams = def.LifetimeParams
 		if def.Enum {
 			kind = EnumDeclKind
+		}
+		if def.Interface {
+			kind = InterfaceDeclKind
 		}
 	}
 	ltArgs := c.resolveLifetimeArgs(ref, kind, ltParams, lvl)

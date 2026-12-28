@@ -313,7 +313,7 @@ func TestOmittedTypeArgumentNeedsADefault(t *testing.T) {
 					label: string,
 				}
 			`,
-			wantErrs: []string{"type alias `Box` expects 1 type argument but got 0"},
+			wantErrs: []string{"interface `Box` expects 1 type argument but got 0"},
 		},
 		{
 			name: "ExtendsWithADefault",

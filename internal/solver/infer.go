@@ -192,8 +192,8 @@ type checker struct {
 	methodSelfParams map[ast.Node]*soltype.FuncParam
 
 	// declLifetimes maps each lifetime name the enclosing declaration binds to the variable
-	// its parameter carries. A class and a type alias both quantify lifetimes, and a
-	// signature nested in either may write `&'a` with no clause of its own, so inferFunc and
+	// its parameter carries. A class, an interface and a type alias quantify lifetimes,
+	// and a signature nested in one may write `&'a` with no clause of its own, so inferFunc and
 	// resolveFuncTypeAnn seed the nested scope from this and checkLifetimeDeclarations reads
 	// the names as declared. It is nil outside such a body, and a nested signature never
 	// writes into it: both readers copy before minting, so a name one mints stays out of the

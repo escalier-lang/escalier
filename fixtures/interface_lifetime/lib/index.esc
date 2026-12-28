@@ -1,0 +1,12 @@
+export interface Counter<'a> { 'a count(&self) -> number }
+
+export class Tally<'a> {
+    source: &'a {n: number},
+    constructor(&mut self, source: &'a {n: number}) { self.source = source },
+    count(&self) -> number { return self.source.n },
+}
+
+// `c` holds a borrow for the call alone.
+export fn read<'a>(c: &Counter<'a>) -> number { return c.count() }
+
+export fn total(source: &{n: number}) -> number { return read(&Tally(source)) }
