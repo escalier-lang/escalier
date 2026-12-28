@@ -45,42 +45,44 @@ func TestInferAnAccessorsLifetime(t *testing.T) {
 
 // A class instance keeps the borrow its accessor goes through when it is typed as an interface.
 func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
-	const getter = `
-		interface I { get v(&self) -> number }
-		class H<'a> {
-			p: &'a {x: number},
-			constructor(&mut self, p: &'a {x: number}) { self.p = p },
-			get v(&self) -> number { return self.p.x },
-		}
-	`
-	const setter = `
-		interface I { set v(&mut self, v: number) }
-		class H<'a> {
-			p: &'a mut {x: number},
-			constructor(&mut self, p: &'a mut {x: number}) { self.p = p },
-			set v(&mut self, v: number) { self.p.x = v },
-		}
-	`
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"AGetterInAStaticSlot": {
-			src: getter + `
+			src: `
+				interface I { get v(&self) -> number }
+				class H<'a> {
+					p: &'a {x: number},
+					constructor(&mut self, p: &'a {x: number}) { self.p = p },
+					get v(&self) -> number { return self.p.x },
+				}
 				declare var sink: I
 				fn f(p: &{x: number}) -> undefined { sink = H(p) }
 			`,
-			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"9:13-9:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"ASetterInAStaticSlot": {
-			src: setter + `
+			src: `
+				interface I { set v(&mut self, v: number) }
+				class H<'a> {
+					p: &'a mut {x: number},
+					constructor(&mut self, p: &'a mut {x: number}) { self.p = p },
+					set v(&mut self, v: number) { self.p.x = v },
+				}
 				declare var sink: I
 				fn f(p: &mut {x: number}) -> undefined { sink = H(p) }
 			`,
-			want: []string{"10:13-10:29: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
+			want: []string{"9:13-9:29: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"AStaticBorrowInAStaticSlot": {
-			src: getter + `
+			src: `
+				interface I { get v(&self) -> number }
+				class H<'a> {
+					p: &'a {x: number},
+					constructor(&mut self, p: &'a {x: number}) { self.p = p },
+					get v(&self) -> number { return self.p.x },
+				}
 				declare var sink: I
 				fn f(p: &'static {x: number}) -> undefined { sink = H(p) }
 			`,
@@ -97,7 +99,13 @@ func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
 			},
 		},
 		"AWriteWhileTheInterfaceIsInUse": {
-			src: getter + `
+			src: `
+				interface I { get v(&self) -> number }
+				class H<'a> {
+					p: &'a {x: number},
+					constructor(&mut self, p: &'a {x: number}) { self.p = p },
+					get v(&self) -> number { return self.p.x },
+				}
 				fn f() -> number {
 					val mut o = {x: 1}
 					val i: I = H(&o)
@@ -105,7 +113,7 @@ func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
 					return i.v
 				}
 			`,
-			want: []string{"12:6-12:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+			want: []string{"11:6-11:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AWriteWhileACallsResultIsInUse": {
 			src: `
@@ -121,13 +129,25 @@ func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
 			want: []string{"7:6-7:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AnArgumentForTheCall": {
-			src: getter + `
+			src: `
+				interface I { get v(&self) -> number }
+				class H<'a> {
+					p: &'a {x: number},
+					constructor(&mut self, p: &'a {x: number}) { self.p = p },
+					get v(&self) -> number { return self.p.x },
+				}
 				declare fn show(i: &I) -> undefined
 				fn f(p: &{x: number}) -> undefined { show(&H(p)) }
 			`,
 		},
 		"AReturnedInterface": {
-			src: getter + `
+			src: `
+				interface I { get v(&self) -> number }
+				class H<'a> {
+					p: &'a {x: number},
+					constructor(&mut self, p: &'a {x: number}) { self.p = p },
+					get v(&self) -> number { return self.p.x },
+				}
 				fn f(p: &{x: number}) -> I { return H(p) }
 			`,
 		},
