@@ -319,41 +319,57 @@ func TestATypeVariableCarriesABorrowIntoAStore(t *testing.T) {
 // A call's result keeps an argument borrowed when a type variable carries the argument's borrow
 // into it.
 func TestATypeVariableCarriesABorrowIntoAResult(t *testing.T) {
-	const caller = `
-		fn g() -> number {
-			val mut o = {x: 1}
-			val r = f({p: &o})
-			o.x = 2
-			return r.x
-		}
-	`
-	const unrelated = `
-		fn g() -> number {
-			val mut o = {x: 1}
-			val r = f({p: &o})
-			o.x = 2
-			return r
-		}
-	`
-	conflict := []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"}
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"AnInterfaceBound": {
-			src:  "interface J { p: &{x: number} } fn f<T: J>(x: T) { return x.p }" + caller,
-			want: conflict,
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T) { return x.p }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"7:6-7:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AnInlineBound": {
-			src:  "fn f<T: {p: &{x: number}}>(x: T) { return x.p }" + caller,
-			want: conflict,
+			src: `
+				fn f<T: {p: &{x: number}}>(x: T) { return x.p }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ATypeParameterInAProperty": {
-			src:  "declare fn f<T>(x: {p: T}) -> T" + caller,
-			want: conflict,
+			src: `
+				declare fn f<T>(x: {p: T}) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AResultThatHoldsNoBorrow": {
-			src: "fn f<T: {p: &{x: number}}>(x: T) { return x.p.x }" + unrelated,
+			src: `
+				fn f<T: {p: &{x: number}}>(x: T) { return x.p.x }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r
+				}
+			`,
 		},
 	}
 	for name, tt := range tests {
