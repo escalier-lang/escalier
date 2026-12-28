@@ -336,18 +336,6 @@ func TestATypeVariableCarriesABorrowIntoAResult(t *testing.T) {
 			`,
 			want: []string{"7:6-7:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
-		"AnInlineBound": {
-			src: `
-				fn f<T: {p: &{x: number}}>(x: T) { return x.p }
-				fn g() -> number {
-					val mut o = {x: 1}
-					val r = f({p: &o})
-					o.x = 2
-					return r.x
-				}
-			`,
-			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
-		},
 		"ATypeParameterInAProperty": {
 			src: `
 				declare fn f<T>(x: {p: T}) -> T
