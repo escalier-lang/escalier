@@ -38,6 +38,13 @@ writes are allowed.
 Primitives, functions, and promises are **value types**. They are never wrapped
 in a borrow, ownership does not apply to them, and they are freely duplicated.
 
+A borrow of a union is a union of borrows, and a member that is a value type stays
+bare. `&(A | B)` is `&A | &B`, and `&mut ({x: number} | string)` is
+`&mut {x: number} | string`, so a string passes to a parameter of that type as it
+is. A borrow of a type parameter follows the same rule once the parameter is known,
+so a `&mut T` parameter takes a string when `T` is `string`. A borrow of a value
+type written outright, such as `&string`, is an error.
+
 ## How ownership is decided
 
 1. **Freshly produced values are owned, and immutable by default.** An object,

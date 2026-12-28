@@ -378,11 +378,10 @@ func (c *checker) retentionHolders(
 		// A borrow written at the call ends with the statement, so only its referent can keep
 		// the closure, and only when the referent's own type mentions the lifetime.
 		if borrow, isBorrow := expr.(*ast.BorrowExpr); isBorrow {
-			ref, isRef := t.(*soltype.RefType)
-			if !isRef {
+			if !mayBeBorrow(t) {
 				return
 			}
-			expr, t = borrow.Arg, ref.Inner
+			expr, t = borrow.Arg, peelBorrows(t)
 		}
 
 		// A parameter whose type does not mention a shared lifetime cannot keep the closure.

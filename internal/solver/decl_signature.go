@@ -25,6 +25,9 @@ type DeclSignature struct {
 func (s DeclSignature) PrintWritten() soltype.FuncSignature {
 	bounds := displayLtBounds(s.Type, soltype.Positive)
 	s.Type, bounds = mergeOutlivedInputs(s.Type, bounds)
+	// Two `&`s written with no lifetime name two lifetimes. Writing a borrow of a union once
+	// lets its one lifetime be left out.
+	s.Type = s.Type.Accept(borrowGatherer{}, soltype.Positive).(*soltype.FuncType)
 	elided := s.elidedLifetimes(bounds)
 	return soltype.PrintFuncSignature(s.Type, s.ClassTypeParams, s.ClassLifetimeParams, bounds, elided)
 }
@@ -146,6 +149,56 @@ func (r *lifetimeReplacer) ExitType(t soltype.Type, _ soltype.Polarity) soltype.
 	copied := *ref
 	copied.Lt = to
 	return &copied
+}
+
+// borrowGatherer rewrites each union so that its borrow members at one lifetime and one
+// mutability are one borrow of a union, so `&'a A | &'a B | string` becomes
+// `&'a (A | B) | string`. It is the inverse of soltype.DistributeRef.
+type borrowGatherer struct{}
+
+func (borrowGatherer) EnterType(soltype.Type, soltype.Polarity) soltype.EnterResult {
+	return soltype.EnterResult{}
+}
+
+func (borrowGatherer) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type {
+	u, isUnion := t.(*soltype.UnionType)
+	if !isUnion {
+		return t
+	}
+	// Each entry of members is a member the result keeps or the first borrow of a group, and
+	// inners holds the pointees of the group that starts at the same index.
+	var members []soltype.Type
+	var inners [][]soltype.Type
+	for _, member := range u.Types {
+		ref, isRef := member.(*soltype.RefType)
+		group := -1
+		if isRef {
+			group = slices.IndexFunc(members, func(m soltype.Type) bool {
+				first, ok := m.(*soltype.RefType)
+				return ok && first.Lt == ref.Lt && first.Mut == ref.Mut
+			})
+		}
+		if group >= 0 {
+			inners[group] = append(inners[group], ref.Inner)
+			continue
+		}
+		members = append(members, member)
+		if isRef {
+			inners = append(inners, []soltype.Type{ref.Inner})
+		} else {
+			inners = append(inners, nil)
+		}
+	}
+	if len(members) == len(u.Types) {
+		return t
+	}
+	for i, pointees := range inners {
+		if len(pointees) > 1 {
+			ref := members[i].(*soltype.RefType)
+			members[i] = &soltype.RefType{Mut: ref.Mut, Lt: ref.Lt, Inner: &soltype.UnionType{Types: pointees}}
+		}
+	}
+	return newUnion(nil, members)
 }
 
 // FuncDeclSignature returns the signature of the function d declares at a module's or a

@@ -426,11 +426,20 @@ type nfPair struct{ sub, super soltype.Type }
 // constrain's subVar arm, the mirror of what a variable candidate on this side records.
 //
 // specificityOrder ranks a variable below every concrete type, so a variable
-// candidate's pair is trialled after every concrete candidate's.
+// candidate's pair is trialled after every concrete candidate's. A borrow of a variable is
+// ranked as the variable. A `&T` admits as much as T does, so trialling `undefined` against
+// `&T | undefined` in the written order would pin T to `undefined`.
 func orderedPairs(subCands, superCands []soltype.Type, topMeet bool) []nfPair {
 	subOrder := specificityOrder(subCands)
 	pairs := make([]nfPair, 0, len(subCands)*len(superCands))
-	for _, j := range specificityOrder(superCands) {
+	ranked := make([]soltype.Type, len(superCands))
+	for i, cand := range superCands {
+		ranked[i] = cand
+		if v, isVar := soltype.CarrierOf(cand).(*soltype.TypeVarType); isVar {
+			ranked[i] = v
+		}
+	}
+	for _, j := range specificityOrder(ranked) {
 		if _, isVar := superCands[j].(*soltype.TypeVarType); isVar {
 			// topMeet says the conjunct contributed no positive part, so the meet is `unknown`
 			// and bounds the variable by nothing at all. weakestBound subtracts the other

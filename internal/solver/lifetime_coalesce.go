@@ -137,6 +137,11 @@ type ltOccVisitor struct {
 	// It shares a prefix with negPolSeen and nothing else. This one is about NegationType,
 	// that one is about polarity.
 	negTypeDepth int
+	// repeats holds the borrow members of each union being visited whose lifetime an earlier
+	// member of that union also has. A borrow of a union is written once and held as one borrow
+	// per member, so `&'a mut (A | B)` is `&'a mut A | &'a mut B`. A value of the union is one
+	// of those borrows, so their shared lifetime counts as one write.
+	repeats set.Set[*soltype.RefType]
 }
 
 func (v *ltOccVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltype.EnterResult {
@@ -149,8 +154,18 @@ func (v *ltOccVisitor) EnterType(t soltype.Type, pol soltype.Polarity) soltype.E
 	// that also writes it at a borrow ties the two together, so every position has to be
 	// recorded for the relation to be visible.
 	switch t := t.(type) {
+	case *soltype.UnionType:
+		seen := set.NewSet[soltype.Lifetime]()
+		for _, ref := range borrowMembers(t) {
+			if seen.Contains(ref.Lt) {
+				v.repeats.Add(ref)
+			}
+			seen.Add(ref.Lt)
+		}
 	case *soltype.RefType:
-		v.record(t.Lt, pol)
+		if !v.repeats.Contains(t) {
+			v.record(t.Lt, pol)
+		}
 	case *soltype.FuncType:
 		v.record(t.Lt, pol)
 	case *soltype.AliasType:
@@ -200,6 +215,12 @@ func (v *ltOccVisitor) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type
 	if _, isNeg := t.(*soltype.NegationType); isNeg {
 		v.negTypeDepth--
 	}
+	// This visitor rewrites nothing, so t is the node EnterType saw.
+	if u, isUnion := t.(*soltype.UnionType); isUnion {
+		for _, ref := range borrowMembers(u) {
+			v.repeats.Remove(ref)
+		}
+	}
 	return t
 }
 
@@ -213,6 +234,7 @@ func walkLtOcc(t soltype.Type, pol soltype.Polarity) (
 		occ:        map[*soltype.LifetimeVar]occPolarity{},
 		noElide:    set.NewSet[*soltype.LifetimeVar](),
 		negPolSeen: map[*soltype.LifetimeVar]int{},
+		repeats:    set.NewSet[*soltype.RefType](),
 	}
 	t.Accept(v, pol)
 	return v.occ, v.noElide

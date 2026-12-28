@@ -416,7 +416,7 @@ func (t *RefType) Accept(v TypeVisitor, pol Polarity) Type {
 	var out Type = cur
 	if inner != cur.Inner {
 		if ri, ok := inner.(RefInner); ok {
-			out = &RefType{Mut: cur.Mut, Lt: cur.Lt, Inner: ri}
+			out = DistributeRef(&RefType{Mut: cur.Mut, Lt: cur.Lt, Inner: ri})
 		} else {
 			// The inner rewrote to a non-borrowable type — e.g. coalescing a borrowed
 			// inference variable `mut β` whose β inlines to a union, never, or a
