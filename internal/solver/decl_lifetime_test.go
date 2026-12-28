@@ -389,22 +389,21 @@ func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
 			return r.x
 		}
 	`
-	conflict := []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"}
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"ABorrowBound": {
 			src:  "fn f<T: &{x: number}>(x: T) -> &{x: number} { return x }" + caller,
-			want: conflict,
+			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ADeclaredFunction": {
 			src:  "declare fn f<T: &{x: number}>(x: T) -> &{x: number}" + caller,
-			want: conflict,
+			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"NoBound": {
 			src:  "declare fn f<T>(x: T) -> T" + caller,
-			want: conflict,
+			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AResultThatWrapsTheArgument": {
 			src: `
