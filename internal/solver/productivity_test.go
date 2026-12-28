@@ -56,7 +56,7 @@ func TestCheckProductiveAccepts(t *testing.T) {
 			name: "GrowingArgumentUnderObject",
 			src:  `type Deep<T> = {a: Deep<{b: T}>}`,
 			want: []string{
-				"1:11-1:12: no argument passed to type parameter T can appear in the type, so " +
+				"1:11-1:12: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"Deep<number> and Deep<string> are the same type",
 			},
 		},
@@ -96,9 +96,9 @@ func TestCheckProductiveAccepts(t *testing.T) {
 				type B<T> = {a?: A<T>}
 			`,
 			want: []string{
-				"3:12-3:13: no argument passed to type parameter T can appear in the type, so " +
+				"3:12-3:13: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"B<number> and B<string> are the same type",
-				"2:12-2:13: no argument passed to type parameter T can appear in the type, so " +
+				"2:12-2:13: type parameter T has no effect, because it is only passed on to other type arguments; " +
 					"A<number> and A<string> are the same type",
 			},
 		},
@@ -239,7 +239,7 @@ func TestCheckProductiveRejects(t *testing.T) {
 // constraint, so the warning it draws is the only diagnostic either case expects.
 func TestInferNonRegularAliasChecks(t *testing.T) {
 	deepIsPhantom := []string{
-		"2:15-2:16: no argument passed to type parameter T can appear in the type, so " +
+		"2:15-2:16: type parameter T has no effect, because it is only passed on to other type arguments; " +
 			"Deep<number> and Deep<string> are the same type",
 	}
 	tests := []struct {
