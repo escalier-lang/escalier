@@ -271,6 +271,26 @@ type Keys = keyof {x: number, y: string}   // "x" | "y"
 type X = {x: number, y: string}["x"]   // number
 ```
 
+Reading an array element in an expression also yields `undefined`, since the array
+may be too short to hold it. The type `Array<T>[number]` is still `T`. A tuple read
+at a literal position it always has needs no check.
+
+```esc
+fn first(xs: Array<number>) -> number {
+    // return xs[0]   // ERROR: cannot constrain undefined <: number
+    return if val x = xs[0] { x } else { 0 }
+}
+```
+
+A write to a field of an element needs the same check. `if val` binds the element
+when it is there, and `?.` reads through one that may be absent.
+
+```esc
+fn rename(mut users: Array<{name: string}>) {
+    if val user = &mut users[0] { user.name = "Ada" }
+}
+```
+
 **`typeof`** lifts a value's type into type position.
 
 ```esc

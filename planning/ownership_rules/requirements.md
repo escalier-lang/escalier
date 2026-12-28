@@ -2262,8 +2262,8 @@ the solver.
 |---|---|---|
 | T2 | Write `p.x = 1` with `val p` | Rejected |
 | T3 | Write `p.a.b = 1` with `val mut p` | Accepted |
-| T3 | Push onto `val a: Array<&mut Point>`, then write `a[0].x` | Push rejected, write accepted |
-| T3 | Push onto `val mut b: Array<&Point>`, then write `b[0].x` | Push accepted, write rejected |
+| T3 | Push onto `val a: Array<&mut Point>`, then write `x` of the element `a[0]` once it is known to be there | Push rejected, write accepted |
+| T3 | Push onto `val mut b: Array<&Point>`, then write `x` of the element `b[0]` once it is known to be there | Push accepted, write rejected |
 | T3 | Annotate `{a: mut {b: number}}` or `Array<mut Point>` | Rejected |
 | T5 | Write a `readonly` field after its initialization | Rejected |
 | T5 | A `{readonly a: number}` value into a `{a: number}` slot of a `val mut` binding | Rejected |

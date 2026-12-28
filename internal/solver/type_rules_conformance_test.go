@@ -87,7 +87,7 @@ func TestTypeRules(t *testing.T) {
 				fn g(q: &mut Point) -> undefined {
 					val a: Array<&mut Point> = []
 					a.push(q)
-					a[0].x = 1
+					if val p = a[0] { p.x = 1 }
 				}
 			`,
 			want: []string{"5:6-5:12: cannot mutate 'a' because its binding is immutable; declare it as `val mut a`"},
@@ -291,10 +291,10 @@ func TestTypeRulesBindingMutability(t *testing.T) {
 				fn g(q: &Point) -> undefined {
 					val mut b: Array<&Point> = []
 					b.push(q)
-					b[0].x = 1
+					if val p = b[0] { p.x = 1 }
 				}
 			`,
-			want: []string{"6:6-6:16: cannot constrain immutable Point <: mutable object"},
+			want: []string{"6:24-6:31: cannot constrain immutable Point <: mutable object"},
 		},
 		// A holder of the `val mut` binding could reassign `a`, so a `readonly` field cannot fill
 		// it.

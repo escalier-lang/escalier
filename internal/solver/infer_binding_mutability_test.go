@@ -26,11 +26,11 @@ func TestBindingMutabilityChecks(t *testing.T) {
 		},
 		{
 			name: "WriteArrayElement",
-			src: `fn g() -> number {
+			src: `fn g() -> number | undefined {
 	val mut xs: Array<{x: number}> = [{x: 1}]
-	xs[0].x = 2
+	if val x0 = &mut xs[0] { x0.x = 2 }
 	xs.push({x: 3})
-	return xs[0].x
+	return xs[0]?.x
 }`,
 		},
 		{
@@ -280,7 +280,7 @@ func TestDynamicIndexPlace(t *testing.T) {
 		{
 			name: "WriteWhileElementBorrowed",
 			src: `fn g(i: number) -> number {
-	val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+	val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 	val r = &xs[0]
 	xs[i].x = 3
 	return r.x
@@ -290,7 +290,7 @@ func TestDynamicIndexPlace(t *testing.T) {
 		{
 			name: "WriteToAnotherElementWhileElementBorrowed",
 			src: `fn g() -> number {
-	val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+	val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 	val r = &xs[0]
 	xs[1].x = 3
 	return r.x

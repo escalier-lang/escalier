@@ -40,7 +40,7 @@ func TestIndexPlace(t *testing.T) {
 		{name: "FractionalLiteralIndex", params: "xs: Array<{x: number}>", expr: "xs[1.5]", want: "xs"},
 		{name: "StringLiteralIndex", params: "o: {a: {x: number}}", expr: `o["a"]`, want: "o.a"},
 		{name: "StringLiteralIndexThatIsNotAnIdentifier", params: `o: {"a.b": {x: number}}`, expr: `o["a.b"]`, want: `o["a.b"]`},
-		{name: "NestedLiteralIndices", params: "xs: Array<{a: Array<{x: number}>}>", expr: "xs[0].a[1]", want: "xs[0].a[1]"},
+		{name: "NestedLiteralIndices", params: "xs: [{a: Array<{x: number}>}]", expr: "xs[0].a[1]", want: "xs[0].a[1]"},
 	}
 
 	for _, tt := range tests {
@@ -96,7 +96,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			name: "WriteToADifferentLiteralIndex",
 			src: `
 				fn go() -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					xs[1].x = 3
 					return r.x
@@ -107,7 +107,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			name: "WriteToTheSameLiteralIndex",
 			src: `
 				fn go() -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					xs[0].x = 3
 					return r.x
@@ -119,7 +119,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			name: "WriteThroughAnIndexTypedAsTheSameLiteral",
 			src: `
 				fn go(i: 0) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					xs[i].x = 3
 					return r.x
@@ -131,7 +131,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			name: "WriteThroughANumberIndex",
 			src: `
 				fn go(i: number) -> number {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					val r = &xs[0]
 					xs[i].x = 3
 					return r.x
@@ -144,7 +144,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			src: `
 				declare fn readWrite(a: &{x: number}, b: &mut {x: number}) -> undefined
 				fn go() -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					readWrite(&xs[0], &mut xs[1])
 				}
 			`,
@@ -154,7 +154,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			src: `
 				declare fn readWrite(a: &{x: number}, b: &mut {x: number}) -> undefined
 				fn go() -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					readWrite(&xs[0], &mut xs[0])
 				}
 			`,
@@ -165,11 +165,36 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			src: `
 				declare fn readWrite(a: &{x: number}, b: &mut {x: number}) -> undefined
 				fn go(i: number) -> undefined {
-					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val mut xs: [{x: number}, {x: number}] = [{x: 1}, {x: 2}]
 					readWrite(&xs[0], &mut xs[i])
 				}
 			`,
 			want: []string{"5:24-5:34: cannot borrow 'xs' as mutable while 'xs[0]' is borrowed as immutable"},
+		},
+		{
+			// A borrow of an array element names the element's place, though the element may be
+			// absent.
+			name: "CheckedBorrowOfTheSameArrayElement",
+			src: `
+				fn go() -> number | undefined {
+					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val r = &xs[0]
+					if val p = &mut xs[0] { p.x = 3 }
+					return r?.x
+				}
+			`,
+			want: []string{"5:17-5:27: cannot borrow 'xs[0]' as mutable while it is borrowed as immutable"},
+		},
+		{
+			name: "CheckedBorrowOfAnotherArrayElement",
+			src: `
+				fn go() -> number | undefined {
+					val mut xs: Array<{x: number}> = [{x: 1}, {x: 2}]
+					val r = &xs[0]
+					if val p = &mut xs[1] { p.x = 3 }
+					return r?.x
+				}
+			`,
 		},
 		{
 			name: "ReadsOfTwoLiteralIndices",
@@ -250,7 +275,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 				declare fn mk() -> {x: number}
 				declare fn sink(p: {x: number}) -> undefined
 				fn go(i: number) -> undefined {
-					val mut xs: Array<{x: number}> = [mk(), mk()]
+					val mut xs: [{x: number}, {x: number}] = [mk(), mk()]
 					sink(xs[0])
 					xs[i].x = 3
 				}
@@ -261,7 +286,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			// A link after a number index names the container, so the read uses the moved xs.
 			name: "MemberOfANumberIndexAfterTheContainerMoved",
 			src: `
-				fn go(xs: Array<{x: number}>, i: number) -> number {
+				fn go(xs: [{x: number}, {x: number}], i: number) -> number {
 					val ys = xs
 					return xs[i].x + 1
 				}
@@ -271,7 +296,7 @@ func TestLiteralIndexConflicts(t *testing.T) {
 		{
 			name: "NumberIndexAfterTheContainerMoved",
 			src: `
-				fn go(xs: Array<{x: number}>, i: number) -> {x: number} {
+				fn go(xs: [{x: number}, {x: number}], i: number) -> {x: number} {
 					val ys = xs
 					return xs[i]
 				}
@@ -282,8 +307,8 @@ func TestLiteralIndexConflicts(t *testing.T) {
 			// The second argument moves xs after the first moved xs[0] in the same statement.
 			name: "ElementAndContainerMovedInOneCall",
 			src: `
-				declare fn take(a: {x: number}, b: Array<{x: number}>) -> number
-				fn go(xs: Array<{x: number}>) -> number {
+				declare fn take(a: {x: number}, b: [{x: number}, {x: number}]) -> number
+				fn go(xs: [{x: number}, {x: number}]) -> number {
 					return take(xs[0], xs)
 				}
 			`,
@@ -292,8 +317,8 @@ func TestLiteralIndexConflicts(t *testing.T) {
 		{
 			name: "ContainerAndElementMovedInOneCall",
 			src: `
-				declare fn take(b: Array<{x: number}>, a: {x: number}) -> number
-				fn go(xs: Array<{x: number}>) -> number {
+				declare fn take(b: [{x: number}, {x: number}], a: {x: number}) -> number
+				fn go(xs: [{x: number}, {x: number}]) -> number {
 					return take(xs, xs[0])
 				}
 			`,

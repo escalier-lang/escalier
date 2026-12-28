@@ -395,8 +395,14 @@ func (c *checker) finishOwnershipEvents() {
 
 		// A pattern leaf over a written borrow blames that borrow too, and it already took
 		// the lifetime of the type the pattern binds against.
-		if r, isRef := c.info.TypeOf(be).(*soltype.RefType); isRef && bev.lifetime == nil {
-			bev.lifetime = r.Lt
+		if bev.lifetime == nil {
+			t := c.info.TypeOf(be)
+			if r, isRef := t.(*soltype.RefType); isRef {
+				bev.lifetime = r.Lt
+			} else if lv, ok := borrowLifetime(t); ok {
+				// `&xs[0]` of an array may be `undefined`, so its type is a union.
+				bev.lifetime = lv
+			}
 		}
 		c.borrowFromDest(t, bev, false)
 	}

@@ -37,7 +37,7 @@ func runIndexCases(t *testing.T, tests []indexCase) {
 }
 
 // TestInferIndexRead covers `recv[k]` in value position. An array yields its element
-// type, a tuple yields the element at a literal position, and an index signature yields
+// type or `undefined`, a tuple yields the element at a literal position, and an index signature yields
 // its value for a key the object does not name. A key whose type is one string literal
 // reads that property the way dot access does.
 func TestInferIndexRead(t *testing.T) {
@@ -45,7 +45,7 @@ func TestInferIndexRead(t *testing.T) {
 		{
 			name: "ArrayAtALiteral",
 			src:  "declare val a: Array<number>\nval first = a[0]",
-			want: map[string]string{"first": "number"},
+			want: map[string]string{"first": "number | undefined"},
 		},
 		{
 			name: "ArrayAtANumber",
@@ -54,7 +54,7 @@ func TestInferIndexRead(t *testing.T) {
 					val f = fn (a: Array<string>, i: number) { return a[i] }
 				}
 			`,
-			locals: map[string]string{"f": "fn (a: Array<string>, i: number) -> string"},
+			locals: map[string]string{"f": "fn (a: Array<string>, i: number) -> string | undefined"},
 		},
 		{
 			name: "BorrowedArray",
@@ -63,7 +63,7 @@ func TestInferIndexRead(t *testing.T) {
 					val f = fn (a: &Array<string>) { return a[0] }
 				}
 			`,
-			locals: map[string]string{"f": "fn (a: &Array<string>) -> string"},
+			locals: map[string]string{"f": "fn (a: &Array<string>) -> string | undefined"},
 		},
 		{
 			name: "TupleAtALiteral",
