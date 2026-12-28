@@ -3233,13 +3233,12 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 	return errs
 }
 
-// constrainObjMember checks a method, getter, or setter requirement on an object super
-// against the sub's same-named member by variance: a method by its receiver-stripped
-// callable signature (first arm; overload dispatch is E1), a getter covariantly, a setter
+// constrainObjMember checks a method, getter, or setter requirement on an object super against
+// the sub's same-named member by variance: a method by its receiver-stripped callable
+// signature (first arm; overload dispatch is E1), a getter covariantly, a setter
 // contravariantly. An accessor's throws position and its lifetime are covariant in both cases.
-// A property of the
-// sub fills any of the three when constrainPropIntoMember admits it. A missing member fails, and
-// so does one of any other kind.
+// A property of the sub fills any of the three when constrainPropIntoMember admits it. A
+// missing member fails, and so does one of any other kind.
 //
 // A setter requirement resolves the sub's setter half and every other requirement its
 // getter half, so a sub carrying an accessor pair satisfies both requirements whichever

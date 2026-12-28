@@ -1582,10 +1582,9 @@ func (p *namedPrinter) refBorrowPrefix(t *RefType) string {
 }
 
 // funcLifetimePrefix renders lt, the lifetime of a function type, a method or an accessor. It
-// returns "'a " for
-// `'a fn () -> R`, and the empty string when the lifetime elides. A function with no
-// lifetime holds no borrow, so it renders "'static " inside a parameter list and the empty
-// string elsewhere.
+// returns "'a " for `'a fn () -> R`, and the empty string when the lifetime elides. A function
+// with no lifetime holds no borrow, so it renders "'static " inside a parameter list and the
+// empty string elsewhere.
 func (p *namedPrinter) funcLifetimePrefix(lt Lifetime) string {
 	if lt == nil {
 		if p.inParams > 0 {

@@ -1417,10 +1417,9 @@ func (c *checker) resolveFuncValueTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, lvl
 
 // funcAnnLifetime returns the lifetime of the function ta declares, as a `fn` type or as a
 // method, a getter or a setter of an object type. It is the written one, the `'a` of
-// `'a fn () -> R` or of
-// `{'a m(&self) -> R}`, or the one elidedFuncLifetime picks when none is written. A written
-// lifetime names one of the enclosing scope, so call this before resolveFuncTypeAnn opens the
-// annotation's own lifetime scope.
+// `'a fn () -> R` or of `{'a m(&self) -> R}`, or the one elidedFuncLifetime picks when none is
+// written. A written lifetime names one of the enclosing scope, so call this before
+// resolveFuncTypeAnn opens the annotation's own lifetime scope.
 func (c *checker) funcAnnLifetime(ta *ast.FuncTypeAnn, lvl int) soltype.Lifetime {
 	if ta.Lifetime != nil {
 		return c.resolveLifetimeAnn(ta.Lifetime, lvl)
