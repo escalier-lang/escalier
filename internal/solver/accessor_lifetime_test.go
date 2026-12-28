@@ -89,10 +89,7 @@ func TestAnAccessorKeepsTheInstancesBorrow(t *testing.T) {
 				declare var sink: I
 				fn f(i: I) -> undefined { sink = i }
 			`,
-			want: []string{
-				"4:38-4:39: `i` may hold borrows that do not live for 'static, but `sink` keeps it for 'static; pass a function that borrows nothing",
-				"4:13-4:14: the body keeps 'i' for the whole program, but the signature does not write its lifetime; write `I<'static>`",
-			},
+			want: []string{"4:13-4:14: the body keeps 'i' for the whole program, but the signature does not write its lifetime; write `I<'static>`"},
 		},
 		"AWriteWhileTheInterfaceIsInUse": {
 			src: `

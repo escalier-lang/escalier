@@ -102,10 +102,16 @@ func TestALeftOutDeclLifetimeIsStaticWhereAValueIsKept(t *testing.T) {
 				declare var sink: I
 				fn f(t: I) -> undefined { sink = t }
 			`,
-			want: []string{
-				"4:38-4:39: `t` may hold borrows that do not live for 'static, but `sink` keeps it for 'static; pass a function that borrows nothing",
-				"4:13-4:14: the body keeps 't' for the whole program, but the signature does not write its lifetime; write `I<'static>`",
-			},
+			want: []string{"4:13-4:14: the body keeps 't' for the whole program, but the signature does not write its lifetime; write `I<'static>`"},
+		},
+		// A closure's signature is not checked against its body, so the store is what is reported.
+		"AClosureParameterKept": {
+			src: `
+				interface I { m(&self) -> number }
+				declare var sink: I
+				val f = fn (t: I) { sink = t }
+			`,
+			want: []string{"4:32-4:33: `t` may hold borrows that do not live for 'static, but `sink` keeps it for 'static; pass a function that borrows nothing"},
 		},
 		"AStaticParameterKept": {
 			src: `
