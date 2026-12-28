@@ -381,29 +381,45 @@ func TestInferAReturnFromATypeParametersBound(t *testing.T) {
 // A call's result keeps an argument borrowed when the argument is a borrow that a type variable
 // stands for.
 func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
-	const caller = `
-		fn g() -> number {
-			val mut o = {x: 1}
-			val r = f(&o)
-			o.x = 2
-			return r.x
-		}
-	`
 	tests := map[string]struct {
 		src  string
 		want []string
 	}{
 		"ABorrowBound": {
-			src:  "fn f<T: &{x: number}>(x: T) -> &{x: number} { return x }" + caller,
-			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
+			src: `
+				fn f<T: &{x: number}>(x: T) -> &{x: number} { return x }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"ADeclaredFunction": {
-			src:  "declare fn f<T: &{x: number}>(x: T) -> &{x: number}" + caller,
-			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
+			src: `
+				declare fn f<T: &{x: number}>(x: T) -> &{x: number}
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"NoBound": {
-			src:  "declare fn f<T>(x: T) -> T" + caller,
-			want: []string{"5:4-5:7: cannot assign to 'o.x' while it is borrowed as immutable"},
+			src: `
+				declare fn f<T>(x: T) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AResultThatWrapsTheArgument": {
 			src: `
