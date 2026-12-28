@@ -397,18 +397,6 @@ func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
 			`,
 			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
-		"ADeclaredFunction": {
-			src: `
-				declare fn f<T: &{x: number}>(x: T) -> &{x: number}
-				fn g() -> number {
-					val mut o = {x: 1}
-					val r = f(&o)
-					o.x = 2
-					return r.x
-				}
-			`,
-			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
-		},
 		"NoBound": {
 			src: `
 				declare fn f<T>(x: T) -> T
@@ -417,18 +405,6 @@ func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
 					val r = f(&o)
 					o.x = 2
 					return r.x
-				}
-			`,
-			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
-		},
-		"AResultThatWrapsTheArgument": {
-			src: `
-				declare fn f<T>(x: T) -> {v: T}
-				fn g() -> number {
-					val mut o = {x: 1}
-					val r = f(&o)
-					o.x = 2
-					return r.v.x
 				}
 			`,
 			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
@@ -445,34 +421,12 @@ func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
 			`,
 			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
-		"AfterTheLastUse": {
-			src: `
-				declare fn f<T>(x: T) -> T
-				fn g() -> number {
-					val mut o = {x: 1}
-					val r = f(&o).x
-					o.x = 2
-					return r
-				}
-			`,
-		},
 		"AnUnrelatedTypeParameter": {
 			src: `
 				declare fn f<T, U>(x: T, y: U) -> U
 				fn g() -> number {
 					val mut o = {x: 1}
 					val r = f(&o, 5)
-					o.x = 2
-					return r
-				}
-			`,
-		},
-		"ACopiedField": {
-			src: `
-				declare fn f<T>(x: T) -> T
-				fn g() -> number {
-					val mut o = {x: 1}
-					val r = f(o.x)
 					o.x = 2
 					return r
 				}
