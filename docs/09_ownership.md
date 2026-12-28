@@ -472,8 +472,9 @@ longer live at the render.
 
 A method, a getter or a setter in an object type has a lifetime too, written
 ahead of it as in `{'a m(&self) -> number}` or `{'a get v(&self) -> number}`.
-Written without one, it takes the lifetime a `fn` takes in the same place. A property holding a closure that borrows fills such a
-method for as long as the borrow lives:
+Written without one, it takes the lifetime a `fn` takes in the same place. A
+property holding a closure that borrows fills such a method for as long as the
+borrow lives:
 
 ```esc
 declare fn take(t: &{m(&self) -> number}) -> number
