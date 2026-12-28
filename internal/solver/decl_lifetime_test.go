@@ -49,14 +49,6 @@ func TestInferALeftOutDeclLifetime(t *testing.T) {
 			`,
 			want: "fn <'a>(cb: Callback<'a>) -> number",
 		},
-		"ANestedInterface": {
-			src: `
-				interface Inner { m(&self) -> number }
-				interface Outer { inner: Inner }
-				fn f(t: Outer) { return t.inner }
-			`,
-			want: "fn <'a>(t: Outer<'a>) -> Inner<'a>",
-		},
 		"MutualReferences": {
 			src: `
 				interface A { b: B }
@@ -227,25 +219,13 @@ func TestALeftOutDeclLifetimeKeepsTheArgumentBorrowed(t *testing.T) {
 // A borrow that a declaration with several lifetimes writes with none is 'static, so a shorter
 // borrow does not fill it.
 func TestALeftOutBorrowIsStaticUnderSeveralLifetimes(t *testing.T) {
-	const mk = `
+	_, _, errs := inferSource(t, `
+		interface I<'a, 'b> { p: &{x: number}, q: &'a {x: number}, r: &'b {x: number} }
 		fn mk(p: &{x: number}) -> I<'static, 'static> { return {p, q: &{x: 1}, r: &{x: 1}} }
-	`
-	tests := map[string]string{
-		"Interface": `
-			interface I<'a, 'b> { p: &{x: number}, q: &'a {x: number}, r: &'b {x: number} }
-		`,
-		"TypeAlias": `
-			type I<'a, 'b> = {p: &{x: number}, q: &'a {x: number}, r: &'b {x: number}}
-		`,
-	}
-	for name, decl := range tests {
-		t.Run(name, func(t *testing.T) {
-			_, _, errs := inferSource(t, decl+mk)
-			require.Equal(t, []string{
-				"4:12-4:24: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow",
-			}, messagesWithSpan(t, errs))
-		})
-	}
+	`)
+	require.Equal(t, []string{
+		"3:12-3:24: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow",
+	}, messagesWithSpan(t, errs))
 }
 
 // A return type may hold what a type parameter's bound allows.

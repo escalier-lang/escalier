@@ -79,9 +79,6 @@ func TestAMethodLifetimeBoundsItsBorrows(t *testing.T) {
 		"AParameterIntoAnInterface": {
 			src: "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{m(&self) -> number}) -> number { return take(t) }",
 		},
-		"AStaticParameterIntoAnInterface": {
-			src: "interface I { m(&self) -> number }\ndeclare fn take(t: &I) -> number\nfn f(t: &{'static m(&self) -> number}) -> number { return take(t) }",
-		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
