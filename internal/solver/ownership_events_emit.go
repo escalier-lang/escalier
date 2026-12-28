@@ -233,6 +233,11 @@ func (c *checker) emitFlow(source ast.Expr, holder eventHolder, dest flowDest, r
 		return
 	}
 
+	if closure := c.methodClosure(source); closure != nil {
+		c.retargetTemp(closure, holder, ref)
+		return
+	}
+
 	switch s := source.(type) {
 	case *ast.BorrowExpr:
 		c.noteBorrowDest(s, dest)

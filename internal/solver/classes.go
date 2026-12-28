@@ -2137,6 +2137,12 @@ func (c *checker) memberValue(lvl int, blame ast.Node, member soltype.ObjTypeEle
 func (c *checker) instanceMemberValue(lvl int, blame ast.Node, member soltype.ObjTypeElem) pathResult {
 	if _, isMethod := member.(*soltype.MethodElem); isMethod {
 		c.info.setMethodRead(blame)
+		if self := memberSelfParam(member); self != nil {
+			if c.methodValueSelfs == nil {
+				c.methodValueSelfs = map[ast.Node]*soltype.FuncParam{}
+			}
+			c.methodValueSelfs[blame] = self
+		}
 	}
 	return c.memberValue(lvl, blame, member)
 }

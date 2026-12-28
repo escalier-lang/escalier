@@ -193,7 +193,7 @@ func TestAStoredMethodValueBindsItsLifetimesPerCall(t *testing.T) {
 				val r = f()
 			`,
 			want: map[string]string{
-				"reader": "fn <'a>(v: &'a View) -> fn () -> &'a {x: number}",
+				"reader": "fn <'a>(v: &'a View) -> 'a fn () -> &'a {x: number}",
 				"use":    "fn <'a>(v: &'a View) -> &'a {x: number}",
 				"f":      "fn () -> &{x: number}",
 				"r":      "&{x: number}",
@@ -209,7 +209,7 @@ func TestAStoredMethodValueBindsItsLifetimesPerCall(t *testing.T) {
 					}
 				}
 			`,
-			want: map[string]string{"reader": "fn (v: &View) -> fn <'a>(q: &'a {x: number}) -> &'a {x: number}"},
+			want: map[string]string{"reader": "fn <'b>(v: &'b View) -> 'b fn <'a>(q: &'a {x: number}) -> &'a {x: number}"},
 		},
 		{
 			name: "each call of the value binds its own lifetime",

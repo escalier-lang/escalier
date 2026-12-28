@@ -140,7 +140,9 @@ func (c *checker) checkWrittenLifetimes(w *writtenLifetimes) {
 		}
 		if reachesStatic(sub, nil) {
 			_, named := w.names[sub]
-			if !named && !reachesStatic(sub, w.bounds) {
+			// A closure that captures the input and fills a 'static slot is reported at the slot,
+			// which names the capture.
+			if !named && !reachesStatic(sub, w.bounds) && !c.keptThroughClosure(sub) {
 				if err := w.keptForStaticError(sub); err != nil {
 					c.report(err)
 				}
@@ -166,6 +168,29 @@ func (c *checker) checkWrittenLifetimes(w *writtenLifetimes) {
 			}
 		}
 	}
+}
+
+// keptThroughClosure reports whether a closure that borrows a capture outliving lt, or a copy
+// of that closure's type, is kept for 'static. A FuncKeptForStaticError reports that closure.
+func (c *checker) keptThroughClosure(lt *soltype.LifetimeVar) bool {
+	return slices.ContainsFunc(outlivedBy(lt), func(kept soltype.Lifetime) bool {
+		v, isVar := kept.(*soltype.LifetimeVar)
+		if !isVar {
+			return false
+		}
+		// A closure bound to a name is minted at an inner level, so lt outlives a proxy of its
+		// lifetime.
+		if origin, ok := c.ctx.ltProxyOrigin[v].(*soltype.LifetimeVar); ok {
+			v = origin
+		}
+		// A closure that borrows only through functions it captures is not itself reported.
+		if b, isClosure := c.closureBorrows[v]; !isClosure || b.viaFuncs {
+			return false
+		}
+		return reachesStatic(v, nil) || slices.ContainsFunc(c.ctx.ltCopies[v], func(copied *soltype.LifetimeVar) bool {
+			return reachesStatic(copied, nil)
+		})
+	})
 }
 
 // widenedError returns the error that reports the body making sub outlive super, or nil

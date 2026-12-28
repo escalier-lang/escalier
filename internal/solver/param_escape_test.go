@@ -111,10 +111,10 @@ func TestInferUnannotatedParamOwnership(t *testing.T) {
 		// A closure that reads the parameter through a capture borrows it for as long as the
 		// closure lives, so the closure can be called more than once.
 		//
-		// DISABLED until #2565. Today the capture counts as an escape, so the parameter stays
-		// owned and each variant infers `fn <T0>(p: {x: T0}) -> fn () -> T0`. That closure
-		// returns its owned capture on every call. Section 1 of #2565 ties a returned closure's
-		// lifetime to its captures, which lets the capture read through the borrow.
+		// DISABLED until a read inside a closure counts as a read through the parameter. Today
+		// the capture counts as an escape, as F3 states, so the parameter stays owned and each
+		// variant infers `fn <T0>(p: {x: T0}) -> fn () -> T0`. That closure returns its owned
+		// capture on every call.
 		/*
 			{
 				name: "ReadCapturedByClosure",

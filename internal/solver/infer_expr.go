@@ -99,6 +99,9 @@ type pathResult struct {
 	// binds `performance`, it names that value's binding. A member read that ns.AsValue
 	// answers reads the value through it.
 	place *ownedPlace
+	// receiver is the type a member or index link read value off, and nil for any other path
+	// and for a namespace member. bindMethodValue reads it when value is a method.
+	receiver soltype.Type
 }
 
 // ownedPlace names the binding a value is read from when no borrow lies between the
@@ -2898,7 +2901,7 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 			// A closure stored into a module-level binding runs only when something calls it,
 			// so its captures are used at the calls after the store.
 			if b.ModuleLevel {
-				for _, closure := range closuresIn(e.Right) {
+				for _, closure := range c.closuresIn(e.Right) {
 					c.noteBoundClosure(closure)
 				}
 			}
@@ -2915,6 +2918,11 @@ func (c *checker) inferAssign(scope *Scope, lvl int, e *ast.BinaryExpr) soltype.
 		}
 	}
 	sourceT := c.inferExpr(scope, lvl, e.Right)
+	// A method value is known only once the source is inferred. An assigned one runs only when
+	// something calls it, as an assigned closure does.
+	if closure := c.methodClosure(e.Right); closure != nil {
+		c.noteBoundClosure(closure)
+	}
 	// The assignment's events read the types its checks record, so they are emitted once
 	// every path below has returned.
 	if hasEventRef {
@@ -4296,7 +4304,9 @@ func (b *objElemBuilder) result() []soltype.ObjTypeElem {
 // through an optional link that may short-circuit, as in `recv?.prop`, also yields
 // `undefined`.
 func (c *checker) inferMember(scope *Scope, lvl int, e *ast.MemberExpr) soltype.Type {
-	return c.chainValue(lvl, c.resolveMemberPath(scope, lvl, e, false), e)
+	r := c.resolveMemberPath(scope, lvl, e, false)
+	c.bindMethodValue(scope, lvl, e, e.Object, r.receiver, r.value)
+	return c.chainValue(lvl, r, e)
 }
 
 // inferIndex types `obj[index]` in value position. resolveIndexPath reads a namespace
@@ -4304,7 +4314,9 @@ func (c *checker) inferMember(scope *Scope, lvl int, e *ast.MemberExpr) soltype.
 // or index-signature type. A read through an optional link that may short-circuit, as
 // in `obj?[index]`, also yields `undefined`.
 func (c *checker) inferIndex(scope *Scope, lvl int, e *ast.IndexExpr) soltype.Type {
-	return c.chainValue(lvl, c.resolveIndexPath(scope, lvl, e, false), e)
+	r := c.resolveIndexPath(scope, lvl, e, false)
+	c.bindMethodValue(scope, lvl, e, e.Object, r.receiver, r.value)
+	return c.chainValue(lvl, r, e)
 }
 
 // resolveLinkObject resolves the object of a member or index link. optional is the
@@ -4351,7 +4363,7 @@ func (c *checker) resolveMemberPath(scope *Scope, lvl int, e *ast.MemberExpr, ob
 		c.emitMemberRead(e)
 	}
 	r := c.valueMember(lvl, e, obj.value, obj.place)
-	r.shortCircuits = obj.shortCircuits
+	r.shortCircuits, r.receiver = obj.shortCircuits, obj.value
 	r.place = fieldPlace(obj.place, r.value)
 	c.noteMutPlace(e, r.place)
 	return r
@@ -4741,6 +4753,7 @@ func (c *checker) resolveIndexPath(scope *Scope, lvl int, e *ast.IndexExpr, objP
 			c.emitMemberRead(e)
 		}
 		r = c.valueProp(lvl, e, e.Index, name, obj.value, obj.place)
+		r.receiver = obj.value
 	} else if _, isNever := obj.value.(*soltype.NeverType); isNever && obj.shortCircuits {
 		// definedReceiver returns `never` for a receiver that is always nullish. The link
 		// always short-circuits, so there is no element to read.

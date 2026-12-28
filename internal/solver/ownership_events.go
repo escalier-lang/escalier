@@ -359,6 +359,9 @@ type ownershipEvents struct {
 	// belongs to the caller. The caller can read what the body stores into such a place
 	// after the body returns or suspends.
 	callerOwned set.Set[liveness.VarID]
+	// methodClosures maps each method value read in the body, such as the `v.get` of
+	// `val g = v.get`, to the closure that stands for it, as methodClosure describes.
+	methodClosures map[ast.Expr]*ast.FuncExpr
 	// boundClosures holds each closure noteBoundClosure records. Writing any other closure
 	// uses its captures for the statement it is written in, since the expression it sits in
 	// may call it there.
@@ -506,6 +509,7 @@ func newOwnershipEvents(names map[liveness.VarID]string) *ownershipEvents {
 		keptAccesses:    map[ast.Func]map[liveness.VarID][]keptAccess{},
 		callerOwned:     set.NewSet[liveness.VarID](),
 		boundClosures:   set.NewSet[ast.Func](),
+		methodClosures:  map[ast.Expr]*ast.FuncExpr{},
 		retainedResults: map[ast.Expr][]*retainedStore{},
 		captureTypes:    map[liveness.VarID]soltype.Type{},
 		moduleRoots:     map[liveness.VarID]ValueBinding{},
