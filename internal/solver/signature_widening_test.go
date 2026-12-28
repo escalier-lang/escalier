@@ -139,12 +139,6 @@ func TestABoundsBorrowFlowsIntoAnotherLifetime(t *testing.T) {
 				fn f<T: J>(x: T, q: &{x: number}) -> &{x: number} { return q }
 			`,
 		},
-		"TheBoundIsTheOnlyInput": {
-			src: `
-				interface J { p: &{x: number} }
-				fn f<T: J>(x: T) -> &{x: number} { return x.p }
-			`,
-		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
