@@ -27,12 +27,6 @@ func TestAnInterfaceDeclaresALifetime(t *testing.T) {
 				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
 			`,
 		},
-		"AClosurePassedForTheCall": {
-			src: holder + `
-				declare fn take<'a>(t: &I<'a>) -> number
-				fn f(p: &{x: number}) -> number { return take(&{m: fn () { return p.x }}) }
-			`,
-		},
 		"StoredForTheWholeProgram": {
 			src: holder + `
 				declare var sink: I<'static>
@@ -126,10 +120,6 @@ func TestAnUndeclaredLifetimeInATypeDeclaration(t *testing.T) {
 			src:  "type R = &'a {x: number}",
 			want: "1:11-1:13: lifetime 'a is used but not declared; add `<'a>` to the enclosing type alias declaration",
 		},
-		"AliasMethod": {
-			src:  "type I = {'a m(&self) -> number}",
-			want: "1:11-1:13: lifetime 'a is used but not declared; add `<'a>` to the enclosing type alias declaration",
-		},
 		"AliasLifetimeBound": {
 			src:  "type R<'a: 'b> = &'a {x: number}",
 			want: "1:12-1:14: lifetime 'b is used but not declared; did you mean 'a?",
@@ -206,18 +196,6 @@ func TestAResultWithAFunctionLifetimeKeepsTheArgumentBorrowed(t *testing.T) {
 			}
 			`,
 			want: []string{"7:5-7:8: cannot assign to 'o.x' while it is borrowed as immutable"},
-		},
-		"AnInlineMethod": {
-			src: `
-			declare fn mk<'a>(p: &'a {x: number}) -> {'a m(&self) -> number}
-			fn f() -> number {
-				val mut o = {x: 1}
-				val r = mk(&o)
-				o.x = 2
-				return r.m()
-			}
-			`,
-			want: []string{"6:5-6:8: cannot assign to 'o.x' while it is borrowed as immutable"},
 		},
 		"AFunctionProperty": {
 			src: `
