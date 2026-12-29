@@ -75,6 +75,20 @@ func TestCallbackReturnsItsBorrow(t *testing.T) {
 			errs: []string{"14:42-14:66: " + escape},
 		},
 		{
+			name: "RecursiveCallback",
+			src: `fn loop(x) { return if x.n > 0 { loop(x) } else { x } }
+fn got(b: &{n: number}) { return read(b, loop) }`,
+			want: "fn (b: &{n: number}) -> &{n: number}",
+			errs: []string{"15:42-15:46: " + escape},
+		},
+		{
+			name: "CallbackInAUnion",
+			src: `declare fn alt<U>(b: &{n: number}, f: (fn (x: &{n: number}) -> U) | string) -> U
+fn got(b: &{n: number}) { return alt(b, id) }`,
+			want: "fn (b: &{n: number}) -> &{n: number}",
+			errs: []string{"15:41-15:43: " + escape},
+		},
+		{
 			name: "OverloadedCallee",
 			src:  `fn got(b: &{n: number}) { return pick(b, id) }`,
 			want: "fn (b: &{n: number}) -> &{n: number}",
@@ -100,6 +114,12 @@ func TestCallbackReturnsItsBorrow(t *testing.T) {
 			name: "ValueTypeElement",
 			src:  `fn got(b: &Box<number>) { return b.map(id) }`,
 			want: "fn (b: &Box<number>) -> Box<number>",
+		},
+		{
+			// A borrow of a value type is copied when it is read.
+			name: "ValueTypeUnionElement",
+			src:  `fn got(b: &Box<number | string>) { return b.map(id) }`,
+			want: "fn (b: &Box<number | string>) -> Box<&(number | string)>",
 		},
 		{
 			// The borrow the box holds outlives the call, and reading it copies it.
@@ -164,6 +184,29 @@ func TestNamedCallbackLifetimeKeepsTheSourceBorrowed(t *testing.T) {
 }`,
 			errs: []string{"17:3-17:6: cannot assign to 'b.n' while it is borrowed as immutable"},
 		},
+		{
+			// A returned function may hold either argument.
+			name: "FunctionReturnedFromTwoInputs",
+			src: `fn got(f: fn (a: &{n: number}, b: &{n: number}) -> fn () -> number) -> number {
+  val a = {n: 1}
+  val mut b = {n: 1}
+  val r = f(&a, &b)
+  b.n = 2
+  return r()
+}`,
+			errs: []string{"18:3-18:6: cannot assign to 'b.n' while it is borrowed as immutable"},
+		},
+		{
+			name: "FunctionReturnedAtADeclaredLowerLifetime",
+			src: `fn got(f: fn <'a: 'r, 'b: 'r, 'r>(a: &'a {n: number}, b: &'b {n: number}) -> 'r fn () -> number) -> number {
+  val a = {n: 1}
+  val mut b = {n: 1}
+  val r = f(&a, &b)
+  b.n = 2
+  return r()
+}`,
+			errs: []string{"18:3-18:6: cannot assign to 'b.n' while it is borrowed as immutable"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -194,6 +237,16 @@ fn g(s: &{n: number}) { return ap(fn (a) { return s }) }`,
 			errs: []string{"2:35-2:54: the caller of this signature chooses the lifetime of `a`, but the value requires the lifetime of `a` to be outlived by a lifetime the signature does not quantify"},
 		},
 		{
+			name: "ReturnsAFunctionHoldingEitherInput",
+			src: `declare fn ap(f: fn (a: &{n: number}, b: &{n: number}) -> fn () -> number) -> number
+val r = ap(fn (a, b) { return fn () { return a.n + b.n } })`,
+		},
+		{
+			name: "ReturnsAFunctionHoldingANamedInput",
+			src: `declare fn ap<'x>(p: &'x {n: number}, f: fn (a: &'x {n: number}, b: &{n: number}) -> fn () -> number) -> number
+fn g(p: &{n: number}) { return ap(p, fn (a, b) { return fn () { return a.n + b.n } }) }`,
+		},
+		{
 			name: "AmbiguousReturn",
 			src:  `declare fn ap(f: fn (a: &{n: number}, b: &{n: number}) -> &{n: number}) -> number`,
 			errs: []string{"1:59-1:71: the return type borrows from 'a' or 'b', and elision cannot tell which; write a lifetime, as in `fn <'x>(a: &'x { n: number }, b: &{ n: number }) -> &'x { n: number }`"},
@@ -202,7 +255,11 @@ fn g(s: &{n: number}) { return ap(fn (a) { return s }) }`,
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, errs := inferSource(t, tt.src)
-			require.Equal(t, tt.errs, messagesWithSpan(t, errs))
+			if tt.errs == nil {
+				require.Empty(t, messagesWithSpan(t, errs))
+			} else {
+				require.Equal(t, tt.errs, messagesWithSpan(t, errs))
+			}
 		})
 	}
 }

@@ -4007,7 +4007,14 @@ func (c *Context) freshLifetimeArgs(ft *soltype.FuncType, lvl int) []soltype.Lif
 	sub := newTypeSubst(nil, nil, ft.LifetimeParams, lts)
 	for i, lp := range ft.LifetimeParams {
 		for _, b := range lp.Bounds {
-			fresh[i].UpperBounds = append(fresh[i].UpperBounds, sub.lifetime(b))
+			super := sub.lifetime(b)
+			fresh[i].UpperBounds = append(fresh[i].UpperBounds, super)
+			// A borrow is traced to its sources through lower bounds, so a sibling records the
+			// relation too. A lifetime outside the binder is shared by every use of ft, so it
+			// takes no bound here.
+			if sibling, ok := super.(*soltype.LifetimeVar); ok && slices.Contains(fresh, sibling) {
+				sibling.LowerBounds = append(sibling.LowerBounds, fresh[i])
+			}
 		}
 	}
 	return lts
