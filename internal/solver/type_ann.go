@@ -1407,7 +1407,7 @@ func restParamSlotShape(p *ast.Param, last bool) (ast.Pat, bool, bool) {
 // lifetime set to the one funcAnnLifetime returns.
 func (c *checker) resolveFuncValueTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, lvl int) (soltype.Type, bool) {
 	lt := c.funcAnnLifetime(ta, lvl)
-	t, ok := c.resolveFuncTypeAnn(scope, ta, nil, lvl)
+	t, ok := c.resolveSignatureAnn(scope, ta, nil, lvl, true)
 	if ft, isFn := t.(*soltype.FuncType); isFn {
 		ft.Lt = lt
 		ft.ElidedIn = c.elidedIn(lt, "")
@@ -1427,7 +1427,7 @@ func (c *checker) funcAnnLifetime(ta *ast.FuncTypeAnn, lvl int) soltype.Lifetime
 	lt := c.elidedFuncLifetime(lvl)
 	// A function type a return type writes with no lifetime may hold any input.
 	if c.retLts != nil && lt != nil {
-		c.tieToInputs(lt)
+		return c.returnFuncLifetime(ta, lt)
 	}
 	return lt
 }
@@ -1437,6 +1437,14 @@ func (c *checker) funcAnnLifetime(ta *ast.FuncTypeAnn, lvl int) soltype.Lifetime
 // `<T>` list resolves through resolveTypeParams into a child scope, so a parameter, return,
 // or union member that names `T` reads the annotation's own quantified var.
 func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *ast.MethodReceiver, lvl int) (soltype.Type, bool) {
+	return c.resolveSignatureAnn(scope, ta, recv, lvl, false)
+}
+
+// resolveSignatureAnn is resolveFuncTypeAnn with bindElided choosing what a lifetime a parameter
+// leaves out means. When it is true, each such lifetime is one of the result's own lifetime
+// parameters, marked Elided, and the return type and the throws clause take their elided borrows'
+// lifetime from the parameters. When it is false, it is free in the result.
+func (c *checker) resolveSignatureAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *ast.MethodReceiver, lvl int, bindElided bool) (soltype.Type, bool) {
 	// The annotation is a signature of its own, so an enclosing return type's elision does
 	// not reach its positions.
 	savedRetLts := c.retLts
@@ -1472,6 +1480,11 @@ func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *as
 	// return type gets one only when a parameter has a lifetime to tie it to.
 	defer c.elideFuncsAs(elideFresh)()
 	inputMark := c.ctx.lifetimeCounter
+	savedImplied := c.impliedLts
+	c.impliedLts = nil
+	defer func() { c.impliedLts = savedImplied }()
+	// A callback written in a parameter may name a lifetime this signature binds.
+	restoreScope := c.enterSignatureLifetimeScope(ta.LifetimeParams, signatureAnns(ta.Params, ta.Return, ta.Throws), lvl)
 	params := make([]*soltype.FuncParam, len(ta.Params))
 	for i, p := range ta.Params {
 		pat, rest, optional := c.restParamSlot(p, i == len(ta.Params)-1)
@@ -1497,6 +1510,17 @@ func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *as
 		params[i] = &soltype.FuncParam{Pattern: c.mirrorParamPat(pat), Type: pt, Optional: optional, Rest: rest}
 	}
 
+	elided := &elidedBinder{}
+	var retLts *returnLifetimes
+	if bindElided {
+		elided.named = c.signatureLifetimeParams(lvl, ta.LifetimeParams)
+		elided.params = c.elidedLifetimeParams(params, inputMark)
+		sig := &ast.FuncSig{LifetimeParams: ta.LifetimeParams, TypeParams: ta.TypeParams, Params: ta.Params, Return: ta.Return, Throws: ta.Throws}
+		retLts = newReturnLifetimes(nil, params, nil, sig, "", c.lifetimeNamesInScope(), c.impliedLts, typeParams)
+		if retLts != nil {
+			retLts.binder = elided
+		}
+	}
 	c.fnElision = c.returnElision(inputMark, ta.LifetimeParams)
 	// A member's `&self` is an input lifetime, though the receiver is lowered elsewhere.
 	if recv != nil && !recv.Consumes() {
@@ -1507,7 +1531,7 @@ func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *as
 	// keeping the function shape.
 	var ret soltype.Type = c.freshAt(lvl)
 	if ta.Return != nil {
-		if t, ok := c.resolveTypeAnn(annScope, ta.Return, lvl); ok {
+		if t, ok := c.resolveReturnAnn(annScope, ta.Return, lvl, retLts); ok {
 			ret = t
 		}
 	}
@@ -1518,8 +1542,15 @@ func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *as
 	var throws soltype.Type
 	if ta.Throws != nil {
 		throws = c.freshAt(lvl)
-		if t, ok := c.resolveTypeAnn(annScope, ta.Throws, lvl); ok {
+		if t, ok := c.resolveReturnAnn(annScope, ta.Throws, lvl, retLts.throwsLifetimes()); ok {
 			throws = t
+		}
+	}
+	restoreScope()
+	// A name only the return type or the throws clause writes is interned by now.
+	for _, lp := range c.signatureLifetimeParams(lvl, ta.LifetimeParams) {
+		if elided.param(lp.Var) == nil {
+			elided.named = append(elided.named, lp)
 		}
 	}
 
@@ -1532,10 +1563,34 @@ func (c *checker) resolveFuncTypeAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *as
 		Throws:         throws,
 		Inexact:        ta.Inexact,
 		TypeParams:     typeParams,
-		LifetimeParams: c.signatureLifetimeParams(lvl, ta.LifetimeParams),
+		LifetimeParams: elided.all(),
 	}
 	c.recordProv(t, ta, AnnotationType)
 	return t, true
+}
+
+// elidedLifetimeParams returns a parameter marked Elided for each lifetime params hold at their
+// signature's own level that no name in scope denotes and that was minted at or after mark.
+// params are a function type's parameters and mark is the lifetime counter before they resolved.
+func (c *checker) elidedLifetimeParams(params []*soltype.FuncParam, mark int) []*soltype.LifetimeParam {
+	skip := set.NewSet[*soltype.LifetimeVar]()
+	for _, v := range c.namedLifetimes {
+		skip.Add(v)
+	}
+	var out []*soltype.LifetimeParam
+	for _, p := range params {
+		col := &inputLifetimeCollector{}
+		p.Type.Accept(col, soltype.Negative)
+		for _, lt := range col.lts {
+			lv, isVar := lt.(*soltype.LifetimeVar)
+			if !isVar || lv.ID < mark || skip.Contains(lv) {
+				continue
+			}
+			skip.Add(lv)
+			out = append(out, &soltype.LifetimeParam{Var: lv, Elided: true})
+		}
+	}
+	return out
 }
 
 // isWildcardAnn reports whether ta is the `_` inference placeholder. A signature position

@@ -20,9 +20,9 @@ import (
 // bottom of the outlives lattice and is never undeclared, on either side.
 //
 // A nested `fn(…)` type is its own lifetime-quantifier scope. Its borrows are checked by
-// its own resolveFuncTypeAnn pass, so the scan treats a nested function annotation as an
-// opaque boundary and neither collects its inner borrows here nor counts them toward this
-// signature's binders.
+// its own resolveFuncTypeAnn pass, so an undeclared name inside one is not reported here. A
+// name it writes without rebinding still counts as a use of this signature's binder, as the
+// `'a` of `fn map<'a>(p: &'a T, f: fn (x: &'a T) -> U)` does inside `f`.
 //
 // A lifetime an enclosing declaration or function binds is in scope with no clause of this
 // signature's own. c.declLifetimes holds the names a class, an interface or a type alias
@@ -117,6 +117,9 @@ func (c *checker) checkLifetimeDeclarations(lifetimeParams []*ast.LifetimeParam,
 	for _, u := range col.refArgs {
 		used.Add(u.Name)
 	}
+	for name := range col.nested {
+		used.Add(name)
+	}
 
 	// The symmetric companion: a binder no use references is dead weight. Iterating
 	// declaredOrder reports each unused name once and blames its first binder, even for a
@@ -191,8 +194,9 @@ func (c *checker) reportUndeclaredDeclLifetimes(binder string, ltParams []*ast.L
 // lifetimeUseCollector walks a signature's type annotations and records each `&'x`
 // borrow's lifetime and each `'x fn` function type's lifetime as a use, keeping the
 // LifetimeAnn node so the check reads its name and blames its span. It descends through
-// nested borrows and object, tuple, and union annotations, but stops inside a nested function
-// annotation, which owns its own lifetime scope.
+// nested borrows and object, tuple, and union annotations. A nested function annotation owns its
+// own lifetime scope, so a name written inside one lands in nested instead, unless that
+// annotation or one between binds the name itself.
 //
 // A borrow's `&'x` lifetime lands in uses, which drives both the undeclared and unused scans.
 // A `'a` lifetime argument on a referenced type, the `'a` in `Ref<'a, T>`, lands in refArgs
@@ -205,6 +209,10 @@ type lifetimeUseCollector struct {
 	ast.DefaultVisitor
 	uses    []*ast.LifetimeAnn
 	refArgs []*ast.LifetimeAnn
+	nested  set.Set[string]
+	// rebound holds, for each function annotation around the one being visited, the names its
+	// `<…>` clause binds.
+	rebound [][]*ast.LifetimeParam
 }
 
 func (v *lifetimeUseCollector) EnterTypeAnn(t ast.TypeAnn) bool {
@@ -222,14 +230,42 @@ func (v *lifetimeUseCollector) EnterTypeAnn(t ast.TypeAnn) bool {
 		return true
 	case *ast.FuncTypeAnn:
 		// The `'a` in `'a fn () -> R` sits outside the function type, so it is a use of this
-		// signature's clause. A nested function type is its own quantifier scope otherwise.
-		// Its inner borrows are not uses of this signature's clause, and its own pass checks
-		// them.
+		// signature's clause, and its own `<…>` clause scopes everything inside it.
 		v.addLifetime(n.Lifetime)
-		return false
+		v.rebound = append(v.rebound, n.LifetimeParams)
+		for _, p := range n.LifetimeParams {
+			for _, b := range p.Bounds {
+				v.addLifetime(b)
+			}
+		}
+		return true
 	default:
 		return true
 	}
+}
+
+func (v *lifetimeUseCollector) ExitTypeAnn(t ast.TypeAnn) {
+	if _, ok := t.(*ast.FuncTypeAnn); ok {
+		v.rebound = v.rebound[:len(v.rebound)-1]
+	}
+}
+
+// addNested records a name written inside a function annotation, unless one of the function
+// annotations around it binds that name. It reports whether the visitor is inside one.
+func (v *lifetimeUseCollector) addNested(name string) bool {
+	if len(v.rebound) == 0 {
+		return false
+	}
+	for _, own := range v.rebound {
+		if slices.ContainsFunc(own, func(p *ast.LifetimeParam) bool { return p.Name == name }) {
+			return true
+		}
+	}
+	if v.nested == nil {
+		v.nested = set.NewSet[string]()
+	}
+	v.nested.Add(name)
+	return true
 }
 
 // addLifetime records a borrow's lifetime as a use. A nil node is a bare `&` inferred
@@ -238,7 +274,7 @@ func (v *lifetimeUseCollector) EnterTypeAnn(t ast.TypeAnn) bool {
 func (v *lifetimeUseCollector) addLifetime(node ast.LifetimeAnnNode) {
 	switch n := node.(type) {
 	case *ast.LifetimeAnn:
-		if n.Name != "static" {
+		if n.Name != "static" && !v.addNested(n.Name) {
 			v.uses = append(v.uses, n)
 		}
 	}
@@ -250,7 +286,7 @@ func (v *lifetimeUseCollector) addLifetime(node ast.LifetimeAnnNode) {
 func (v *lifetimeUseCollector) addRefArg(node ast.LifetimeAnnNode) {
 	switch n := node.(type) {
 	case *ast.LifetimeAnn:
-		if n.Name != "static" {
+		if n.Name != "static" && !v.addNested(n.Name) {
 			v.refArgs = append(v.refArgs, n)
 		}
 	}

@@ -28,6 +28,8 @@ func (c *checker) setClosureContext(e ast.Expr, ctx soltype.Type) {
 	if !ok {
 		return
 	}
+	// The context's fresh lifetimes belong to the closure, so its mark comes before them.
+	c.markLifetimes(fe)
 	c.setContextParamTypes(fe, c.contextParamTypes(fn, len(fe.Params), nil))
 }
 
@@ -75,10 +77,12 @@ func (c *checker) contextFuncType(t soltype.Type) (*soltype.FuncType, bool) {
 // bound, and may be nil. An entry is nil in these cases:
 //   - fn has no plain parameter at that position.
 //   - The type holds a variable in `shared`, whose lower bounds are not yet all it will hold.
-//   - The type holds one of fn's own type or lifetime parameters, which only a check of the
-//     closure against fn may choose.
+//   - The type holds one of fn's own type parameters or named lifetime parameters, which only a
+//     check of the closure against fn may choose. An elided lifetime parameter is replaced by a
+//     fresh lifetime instead, which that check relates to fn's.
 //   - settledContextType cannot read the type.
 func (c *checker) contextParamTypes(fn *soltype.FuncType, n int, shared set.Set[*soltype.TypeVarType]) []soltype.Type {
+	fn = c.ctx.freshenElidedLifetimes(fn)
 	types := make([]soltype.Type, n)
 	for i := 0; i < n && i < len(fn.Params); i++ {
 		if fn.Params[i].Rest {
@@ -239,6 +243,8 @@ func (c *checker) setArgClosureContexts(e *ast.CallExpr, target callTarget, pres
 		if _, isPreset := preset[a]; isPreset {
 			continue
 		}
+		// The context's fresh lifetimes belong to the closure, so its mark comes before them.
+		c.markLifetimes(fe)
 		switch {
 		case target.overloads != nil:
 			c.setContextParamTypes(fe, c.overloadContextParamTypes(*target.overloads, len(e.Args), i, len(fe.Params)))

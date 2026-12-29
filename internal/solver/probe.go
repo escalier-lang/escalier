@@ -449,6 +449,8 @@ func (c *Context) trialUnderProbeSeen(sub, super soltype.Type, seen *seenPairs) 
 		for _, pending := range trials {
 			if requires, ok := pending.violation(graph); ok {
 				errs = append(errs, &LifetimeBinderNotSatisfiedError{Name: requires.name, Requires: requires.text})
+			} else if c.escapesBinder(pending, graph) {
+				errs = append(errs, &CallbackBorrowEscapeError{})
 			}
 		}
 	}

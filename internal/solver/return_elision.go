@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,6 +39,32 @@ type returnLifetimes struct {
 	// throwsSuggestion is the signature to suggest in that error for the throws clause, or
 	// the empty string when there is none to suggest.
 	throwsSuggestion string
+	// binder holds the lifetime parameters elision gives the signature when the signature is a
+	// function type, and is nil for any other signature.
+	binder *elidedBinder
+}
+
+// elidedBinder is the list of lifetime parameters, each marked Elided, that a function type
+// binds for the lifetimes it leaves out. It is built after the function type's parameters
+// resolve, so named holds a parameter for each name of its `<…>` list they write.
+type elidedBinder struct {
+	named  []*soltype.LifetimeParam
+	params []*soltype.LifetimeParam
+}
+
+// all returns the function type's whole binder, the named parameters first.
+func (b *elidedBinder) all() []*soltype.LifetimeParam {
+	return slices.Concat(b.named, b.params)
+}
+
+// param returns the binder's parameter for lt, or nil when it binds no such lifetime.
+func (b *elidedBinder) param(lt soltype.Lifetime) *soltype.LifetimeParam {
+	for _, lp := range b.all() {
+		if soltype.Lifetime(lp.Var) == lt {
+			return lp
+		}
+	}
+	return nil
 }
 
 // throwsLifetimes returns the elision for the throws clause of the signature whose return
@@ -55,6 +82,7 @@ func (r *returnLifetimes) throwsLifetimes() *returnLifetimes {
 		owners:     r.owners,
 		suggestion: r.throwsSuggestion,
 		output:     "the thrown type",
+		binder:     r.binder,
 	}
 }
 
@@ -222,6 +250,39 @@ func (c *checker) tieToInputs(lt soltype.Lifetime) {
 			c.ctx.constrainLt(lt, in)
 		}
 	}
+}
+
+// returnFuncLifetime returns the lifetime of a function type the return type writes with no
+// lifetime. lt is a fresh lifetime. Inside a function type's return type it is the one input
+// lifetime when there is one, or lt bound as a parameter every input outlives. When the function
+// type does not bind one of several inputs, as 'x in
+// `f: fn (a: &'x T, b: &T) -> fn () -> U` under an enclosing `<'x>`, no bound can say that input
+// outlives lt, so it reports AmbiguousReturnLifetimeError against ann once. Otherwise it is lt
+// tied to the inputs by tieToInputs.
+func (c *checker) returnFuncLifetime(ann ast.Node, lt soltype.Lifetime) soltype.Lifetime {
+	r := c.retLts
+	if r.binder == nil {
+		c.tieToInputs(lt)
+		return lt
+	}
+	if len(r.inputs) == 1 {
+		return r.inputs[0]
+	}
+	bound := make([]*soltype.LifetimeParam, len(r.inputs))
+	for i, in := range r.inputs {
+		if bound[i] = r.binder.param(in); bound[i] == nil {
+			if !r.reported {
+				r.reported = true
+				c.report(&AmbiguousReturnLifetimeError{Output: r.output, Owners: r.owners, Suggestion: "", Node: ann})
+			}
+			return lt
+		}
+	}
+	for _, lp := range bound {
+		lp.Bounds = append(lp.Bounds, lt)
+	}
+	r.binder.params = append(r.binder.params, &soltype.LifetimeParam{Var: lt.(*soltype.LifetimeVar), Elided: true})
+	return lt
 }
 
 // resolveReturnAnn resolves ann, a signature's return type, under the elision r gives a

@@ -77,7 +77,77 @@ func newLtRewriter(t soltype.Type, pol soltype.Polarity, keepLts set.Set[*soltyp
 	occ, noElide := walkLtOcc(t, pol)
 	a := newLtAnalysis(occ, noElide)
 	a.keepLts = keepLts
+	binders := &nestedBinderCollector{
+		out:      set.NewSet[*soltype.LifetimeVar](),
+		owner:    map[*soltype.LifetimeVar]int{},
+		captured: set.NewSet[*soltype.LifetimeVar](),
+	}
+	t.Accept(binders, pol)
+	a.nestedBinders = binders.out
+	// A bare `&` in a callback's parameter means any lifetime, so `fn (x: &'a T) -> U` under
+	// `<'a>` keeps the name even when 'a reaches no output.
+	for lv := range binders.captured {
+		a.noElide.Add(lv)
+	}
 	return &ltRewriter{a: a, bindRoot: bindRoot}
+}
+
+// nestedBinderCollector gathers the lifetime parameters a caller of the visited type does not
+// choose directly: those of each signature inside it, and those marked Elided of the signature at
+// its root. It also gathers each lifetime a signature names that a function type inside that
+// signature writes.
+type nestedBinderCollector struct {
+	out      set.Set[*soltype.LifetimeVar]
+	captured set.Set[*soltype.LifetimeVar]
+	// owner maps each lifetime a visited signature names to that signature's value of funcs.
+	owner map[*soltype.LifetimeVar]int
+	// depth counts the types around the one being visited, and funcs the function types.
+	depth, funcs int
+}
+
+func (v *nestedBinderCollector) EnterType(t soltype.Type, _ soltype.Polarity) soltype.EnterResult {
+	switch t := t.(type) {
+	case *soltype.RefType:
+		v.use(t.Lt)
+	case *soltype.ClassType:
+		for _, a := range t.LifetimeArgs {
+			v.use(a)
+		}
+	case *soltype.AliasType:
+		for _, a := range t.LifetimeArgs {
+			v.use(a)
+		}
+	case *soltype.FuncType:
+		v.use(t.Lt)
+		v.funcs++
+		for _, lp := range t.LifetimeParams {
+			if v.depth > 0 || lp.Elided {
+				v.out.Add(lp.Var)
+			}
+			if !lp.Elided && lp.Name != "" {
+				v.owner[lp.Var] = v.funcs
+			}
+		}
+	}
+	v.depth++
+	return soltype.EnterResult{}
+}
+
+// use records lt as captured when a signature around the innermost one names it.
+func (v *nestedBinderCollector) use(lt soltype.Lifetime) {
+	if lv, ok := lt.(*soltype.LifetimeVar); ok {
+		if owner, named := v.owner[lv]; named && v.funcs > owner {
+			v.captured.Add(lv)
+		}
+	}
+}
+
+func (v *nestedBinderCollector) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type {
+	v.depth--
+	if _, ok := t.(*soltype.FuncType); ok {
+		v.funcs--
+	}
+	return t
 }
 
 // ltOccVisitor records where each lifetime variable occurs, producing the two facts the
@@ -230,7 +300,10 @@ type ltAnalysis struct {
 	// `peer: &'a mut B` writes 'a once and in an output position, so the elision rule would
 	// drop it and leave the frozen body with nothing for an instance's argument to replace.
 	// Nil for every caller that pins nothing.
-	keepLts       set.Set[*soltype.LifetimeVar]
+	keepLts set.Set[*soltype.LifetimeVar]
+	// nestedBinders holds the lifetime parameters nestedBinderCollector gathers from the type.
+	// Each keeps its variable, since a check of a value against its signature reads the binder.
+	nestedBinders set.Set[*soltype.LifetimeVar]
 	outlivesGraph *ltBoundSet  // condensed outlives graph; rep IDs collapse mutual-outlives cycles
 	comp          map[int]int  // representative ID -> connected-component leader ID in outlivesGraph
 	posComps      set.Set[int] // component leaders reaching a positive occurrence
@@ -399,7 +472,7 @@ func (a *ltAnalysis) resolveLt(v *soltype.LifetimeVar) (lt soltype.Lifetime, eli
 	// A pinned lifetime renders under its own name wherever it occurs. A class parameter is
 	// the pinned case: it is named by the declaration, not by the member the walk is
 	// coalescing, so the member's own occurrences do not decide whether it survives.
-	if a.keepLts.Contains(v) {
+	if a.keepLts.Contains(v) || a.nestedBinders.Contains(v) {
 		return v, false
 	}
 	if a.isParam(v) {
@@ -715,6 +788,19 @@ func (r *ltRewriter) resolveLtParams(t *soltype.FuncType) ([]*soltype.LifetimePa
 			changed = true
 			continue
 		}
+		if r.a.nestedBinders.Contains(lp.Var) && !forcedToStatic(lp.Var) {
+			// A parameter that connects nothing keeps its binder and renders without it, as
+			// `fn <'x>(x: &'x T) -> U` renders `fn (x: &T) -> U`.
+			if !lp.Elided && !r.a.kept(lp.Var) && !r.a.noElide.Contains(lp.Var) {
+				cp := *lp
+				cp.Elided = true
+				lp = &cp
+				changed = true
+			}
+			kept.Add(lp.Var)
+			out = append(out, lp)
+			continue
+		}
 		// Resolve the parameter the way its uses were resolved. One that resolved to 'static
 		// goes, since 'static is no binder. One the analysis elides keeps its own variable, and
 		// the check against written below decides whether any use survived.
@@ -745,7 +831,7 @@ func (r *ltRewriter) resolveLtParams(t *soltype.FuncType) ([]*soltype.LifetimePa
 			continue
 		}
 		changed = true
-		out = append(out, &soltype.LifetimeParam{Name: lp.Name, Var: lv, Bounds: bounds})
+		out = append(out, &soltype.LifetimeParam{Name: lp.Name, Var: lv, Bounds: bounds, Elided: lp.Elided})
 	}
 	if !changed {
 		return t.LifetimeParams, false
@@ -795,7 +881,7 @@ func (r *ltRewriter) bindInferredLifetimes(sig *soltype.FuncType) *soltype.FuncT
 	}
 	var inferred []*soltype.LifetimeVar
 	for _, lv := range signatureLifetimes(sig) {
-		if bound.Contains(lv) || r.a.keepLts.Contains(lv) {
+		if bound.Contains(lv) || r.a.keepLts.Contains(lv) || r.a.nestedBinders.Contains(lv) {
 			continue
 		}
 		bound.Add(lv)

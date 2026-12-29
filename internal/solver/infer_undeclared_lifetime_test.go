@@ -104,18 +104,22 @@ func TestInferUndeclaredLifetimeNestedSeesEnclosingClause(t *testing.T) {
   return x
 }`,
 		},
-		// The closure's own 'a hides outer's in a function type its own signature writes, and
-		// that function type binds no 'a of its own.
+		// The closure's own 'a hides outer's. A function type in the closure's signature names
+		// the closure's, which counts as a use of it.
 		{
-			name: "hidden by the closure's own clause in a nested function type",
+			name: "declared by the closure's own clause and written in a nested function type",
 			src: `fn outer<'a>(p: &'a {x: number}) -> &'a {x: number} {
   val inner = fn <'a>(g: fn (x: &'a {x: number}) -> undefined) {}
   return p
 }`,
-			want: []string{
-				"2:19-2:21: lifetime parameter 'a is declared but never used",
-				"2:34-2:36: lifetime 'a is used but not declared; add `<'a>` to the enclosing function signature",
-			},
+		},
+		// The function type binds an 'a of its own, so it does not use the closure's.
+		{
+			name: "rebound by the nested function type",
+			src: `fn outer(p: &{x: number}) -> undefined {
+  val inner = fn <'a>(g: fn <'a>(x: &'a {x: number}) -> undefined) {}
+}`,
+			want: []string{"2:19-2:21: lifetime parameter 'a is declared but never used"},
 		},
 		{
 			name: "declared by no enclosing function",

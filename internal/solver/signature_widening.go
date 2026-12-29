@@ -46,6 +46,10 @@ type ltHolder struct {
 	output string
 	// span is the part's written type, which an error about the part blames.
 	span ast.Span
+	// callback says the part writes the lifetime inside a function type's parameters or return,
+	// as 'a in `f: fn (x: &'a T) -> U`. A body that passes f a borrow makes that borrow outlive
+	// 'a, and the caller's f sees it.
+	callback bool
 	// static is the type to write in place of an input's reference to an interface or a type
 	// alias that leaves the lifetime out, as `I<'static>`. It is empty for any other input.
 	static string
@@ -72,8 +76,16 @@ func (c *checker) snapshotWrittenLifetimes(
 		exposed: set.NewSet[*soltype.LifetimeVar](),
 		bounds:  map[*soltype.LifetimeVar]int{},
 	}
+	for _, bound := range c.signatureLifetimeNames(sig.LifetimeParams) {
+		w.names[bound.v] = bound.param.Name
+	}
 	add := func(t soltype.Type, h ltHolder) {
-		col := &writtenLifetimeCollector{funcLts: w.funcLts, exposed: w.exposed}
+		col := &writtenLifetimeCollector{
+			names:    w.names,
+			funcLts:  w.funcLts,
+			exposed:  w.exposed,
+			callback: set.NewSet[*soltype.LifetimeVar](),
+		}
 		t.Accept(col, soltype.Positive)
 		for _, lv := range col.lts {
 			if outer.Contains(lv) {
@@ -83,6 +95,7 @@ func (c *checker) snapshotWrittenLifetimes(
 				w.order = append(w.order, lv)
 			}
 			held := h
+			held.callback = col.callback.Contains(lv)
 			if h.input != "" {
 				held.static = c.staticAliasRef(t, lv)
 			}
@@ -119,9 +132,6 @@ func (c *checker) snapshotWrittenLifetimes(
 	}
 	if sig.Throws != nil && throws != nil {
 		add(throws, ltHolder{output: "the thrown type", span: sig.Throws.Span()})
-	}
-	for _, bound := range c.signatureLifetimeNames(sig.LifetimeParams) {
-		w.names[bound.v] = bound.param.Name
 	}
 	// Record the upper bounds of every lifetime the signature's lifetimes reach, so the
 	// relations the resolved signature implies can be told from those the body adds.
@@ -251,11 +261,9 @@ func (w *writtenLifetimes) widenedError(sub, super *soltype.LifetimeVar) *Writte
 		}
 		return &WrittenLifetimeWidenedError{From: from, Into: h.output, BorrowsFrom: sources, Named: w.names[super], At: h.span}
 	}
-	if !w.exposed.Contains(super) {
-		return nil
-	}
+	exposed := w.exposed.Contains(super)
 	for _, h := range w.holders[super] {
-		if h.input != "" && h.input != from {
+		if h.input != "" && h.input != from && (exposed || h.callback) {
 			return &WrittenLifetimeWidenedError{From: from, Into: h.input, At: w.holders[sub][0].span}
 		}
 	}
@@ -319,12 +327,16 @@ func reachesStatic(lt *soltype.LifetimeVar, limit map[*soltype.LifetimeVar]int) 
 	return soltype.ContainsLifetime(outlivedByWithin(lt, limit), soltype.Static)
 }
 
-// writtenLifetimeCollector gathers, in order, the lifetime variables a written type holds
-// outside any function type's parameters and return: a borrow's lifetime, a function type's
-// own lifetime, and a class's or alias's lifetime arguments. A function type written in the
-// signature is a signature of its own, whose inner lifetimes this signature does not fix.
+// writtenLifetimeCollector gathers, in order, the lifetime variables a written type holds: a
+// borrow's lifetime, a function type's own lifetime, and a class's or alias's lifetime
+// arguments. A function type written in the signature is a signature of its own, so inside its
+// parameters and return only a lifetime in names is gathered, which this signature does fix.
 type writtenLifetimeCollector struct {
 	lts []*soltype.LifetimeVar
+	// names holds the lifetimes the signature names in its `<…>` list.
+	names map[*soltype.LifetimeVar]string
+	// callback receives each lifetime gathered inside a function type's parameters or return.
+	callback set.Set[*soltype.LifetimeVar]
 	// funcLts receives the lifetime of each function type at the signature's own level.
 	funcLts set.Set[*soltype.LifetimeVar]
 	// exposed receives each lifetime written inside a borrow's referent.
@@ -368,13 +380,18 @@ func (c *writtenLifetimeCollector) ExitType(t soltype.Type, _ soltype.Polarity) 
 	return t
 }
 
-// add records lt when it is a variable at the signature's own level.
+// add records lt when it is a variable at the signature's own level, or one the signature names
+// that a function type inside it writes.
 func (c *writtenLifetimeCollector) add(lt soltype.Lifetime) {
-	if c.depth > 0 {
-		return
-	}
 	lv, ok := lt.(*soltype.LifetimeVar)
 	if !ok {
+		return
+	}
+	if c.depth > 0 {
+		if _, named := c.names[lv]; named {
+			c.lts = append(c.lts, lv)
+			c.callback.Add(lv)
+		}
 		return
 	}
 	c.lts = append(c.lts, lv)
