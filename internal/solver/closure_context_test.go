@@ -312,7 +312,7 @@ fn got() -> undefined {
 			name:    "BorrowParameterIsAnElisionInput",
 			src:     `val got: fn (b: &Box) -> &Box = fn (b) -> &Box { return b }`,
 			binding: "got",
-			want:    "fn <'a>(b: &'a Box) -> &'a Box",
+			want:    "fn (b: &Box) -> &Box",
 		},
 	}
 	for _, tt := range tests {

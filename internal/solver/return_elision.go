@@ -38,6 +38,25 @@ type returnLifetimes struct {
 	// throwsSuggestion is the signature to suggest in that error for the throws clause, or
 	// the empty string when there is none to suggest.
 	throwsSuggestion string
+	// binder holds the lifetime parameters elision gives the signature when the signature is a
+	// function type, and is nil for any other signature.
+	binder *elidedBinder
+}
+
+// elidedBinder is the list of lifetime parameters, each marked Elided, that a function type
+// binds for the lifetimes it leaves out.
+type elidedBinder struct {
+	params []*soltype.LifetimeParam
+}
+
+// param returns b's parameter for lt, or nil when b binds no such lifetime.
+func (b *elidedBinder) param(lt soltype.Lifetime) *soltype.LifetimeParam {
+	for _, lp := range b.params {
+		if soltype.Lifetime(lp.Var) == lt {
+			return lp
+		}
+	}
+	return nil
 }
 
 // throwsLifetimes returns the elision for the throws clause of the signature whose return
@@ -55,6 +74,7 @@ func (r *returnLifetimes) throwsLifetimes() *returnLifetimes {
 		owners:     r.owners,
 		suggestion: r.throwsSuggestion,
 		output:     "the thrown type",
+		binder:     r.binder,
 	}
 }
 
@@ -222,6 +242,33 @@ func (c *checker) tieToInputs(lt soltype.Lifetime) {
 			c.ctx.constrainLt(lt, in)
 		}
 	}
+}
+
+// returnFuncLifetime returns the lifetime of a function type the return type writes with no
+// lifetime. lt is a fresh lifetime. Inside a function type's return type it is the one input
+// lifetime when there is one, or lt bound as a parameter every input outlives when the function
+// type binds each input. Otherwise it is lt tied to the inputs by tieToInputs.
+func (c *checker) returnFuncLifetime(lt soltype.Lifetime) soltype.Lifetime {
+	r := c.retLts
+	if r.binder == nil {
+		c.tieToInputs(lt)
+		return lt
+	}
+	if len(r.inputs) == 1 {
+		return r.inputs[0]
+	}
+	bound := make([]*soltype.LifetimeParam, len(r.inputs))
+	for i, in := range r.inputs {
+		if bound[i] = r.binder.param(in); bound[i] == nil {
+			c.tieToInputs(lt)
+			return lt
+		}
+	}
+	for _, lp := range bound {
+		lp.Bounds = append(lp.Bounds, lt)
+	}
+	r.binder.params = append(r.binder.params, &soltype.LifetimeParam{Var: lt.(*soltype.LifetimeVar), Elided: true})
+	return lt
 }
 
 // resolveReturnAnn resolves ann, a signature's return type, under the elision r gives a

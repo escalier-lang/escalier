@@ -1140,6 +1140,8 @@ func (c *checker) stampBlame(n ast.Node, e SolverError, depth int) bool {
 		err.prov, err.site = c.prov, n
 	case *LifetimeBinderNotSatisfiedError:
 		err.Node = n
+	case *CallbackBorrowEscapeError:
+		err.Node = n
 	case *MissingPropertyError:
 		err.prov, err.site = c.prov, n
 	case *InexactIntoExactError:

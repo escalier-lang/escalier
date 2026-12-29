@@ -386,6 +386,21 @@ elided `&` does:
   [Interface and type alias lifetimes](#interface-and-type-alias-lifetimes).
 - In an annotation inside a body, the lifetime is fresh, as an elided `&` is.
 
+A borrow a callback's parameter writes with no lifetime may have any lifetime,
+so the callback cannot keep it past its own call. To let the callback return
+its argument, name a lifetime of the enclosing function in it:
+
+```esc
+declare fn read<T, U>(b: &T, f: fn (x: &T) -> U) -> U
+declare fn lend<'a, T, U>(b: &'a T, f: fn (x: &'a T) -> U) -> U
+
+fn demo(p: &{n: number}) {
+    read(p, fn (x) { return x.n })      // fine, since the number is copied
+    read(p, fn (x) { return x })        // error: U cannot be a borrow of x
+    lend(p, fn (x) { return x })        // fine, and the result borrows from p
+}
+```
+
 ```esc
 import "std:console"
 

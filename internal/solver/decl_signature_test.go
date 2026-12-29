@@ -103,8 +103,8 @@ func TestFuncDeclSignaturePrintWritten(t *testing.T) {
 		{
 			name: "LifetimeInsideFuncParam",
 			src:  "type Flat = {x: number}\nfn f(a: &Flat, g: fn (x: &Flat) -> number) { return g(a) }",
-			// The call ties x to a, so the lifetime occurs inside g's type and stays written.
-			expected: "<'a>(&'a Flat, fn (x: &'a Flat) -> number) -> number",
+			// g accepts a borrow of any lifetime, so calling it with a ties nothing to a.
+			expected: "(&Flat, fn (x: &Flat) -> number) -> number",
 		},
 		{
 			name:     "TypeParamBound",
@@ -139,7 +139,7 @@ func TestFuncDeclSignaturePrintWritten(t *testing.T) {
 		{
 			name:     "FuncParamWithLifetimeBinders",
 			src:      "type Flat = {x: number}\nfn f(g: fn <'a, 'b: 'a>(x: &'a Flat, y: &'b Flat) -> &'a Flat) -> number { return 1 }",
-			expected: "(fn <'a>(x: &'a Flat, y: &'a Flat) -> &'a Flat) -> number",
+			expected: "(fn <'a, 'b: 'a>(x: &'a Flat, y: &'b Flat) -> &'a Flat) -> number",
 		},
 		{
 			name:     "ThrowsType",

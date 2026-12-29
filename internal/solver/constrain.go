@@ -3766,28 +3766,32 @@ func isNeverType(t soltype.Type) bool {
 // check is queued that reads them back once the enclosing component has solved.
 func (c *Context) skolemizeFuncBinder(ft *soltype.FuncType) *soltype.FuncType {
 	sub := c.skolemizeParams(ft.TypeParams)
+	var fresh []*soltype.LifetimeVar
 	if len(ft.LifetimeParams) > 0 {
 		lts := c.freshLifetimeArgs(ft, binderLevel(ft))
-		fresh := make([]*soltype.LifetimeVar, len(lts))
+		fresh = make([]*soltype.LifetimeVar, len(lts))
 		for i, lt := range lts {
 			sub.lifetimes[ft.LifetimeParams[i].Var] = lt
 			fresh[i] = lt.(*soltype.LifetimeVar)
 		}
-		c.queueRigidLifetimeCheck(ft.LifetimeParams, fresh)
 	}
-	return substFuncBinder(ft, sub)
+	inst := substFuncBinder(ft, sub)
+	if len(fresh) > 0 {
+		c.queueRigidLifetimeCheck(ft.LifetimeParams, fresh, inst)
+	}
+	return inst
 }
 
 // queueRigidLifetimeCheck records the fresh lifetimes a super binder was instantiated with,
-// for checkRigidLifetimes. The entry rolls back with the probe that recorded it, so a
-// discarded trial leaves no check behind. The checker's constrain wrapper stamps the site and
-// the mark afterwards.
-func (c *Context) queueRigidLifetimeCheck(params []*soltype.LifetimeParam, fresh []*soltype.LifetimeVar) {
+// for checkRigidLifetimes. inst is that instantiation. The entry rolls back with the probe that
+// recorded it, so a discarded trial leaves no check behind. The checker's constrain wrapper
+// stamps the site and the mark afterwards.
+func (c *Context) queueRigidLifetimeCheck(params []*soltype.LifetimeParam, fresh []*soltype.LifetimeVar, inst *soltype.FuncType) {
 	if probe := c.probe; probe != nil {
 		queueLen := len(c.pendingRigidLts)
 		probe.onRollback(func() { c.pendingRigidLts = c.pendingRigidLts[:queueLen] })
 	}
-	c.pendingRigidLts = append(c.pendingRigidLts, &rigidLtCheck{params: params, fresh: fresh, mark: -1})
+	c.pendingRigidLts = append(c.pendingRigidLts, &rigidLtCheck{params: params, fresh: fresh, inst: inst, mark: -1})
 }
 
 // skolemizeParams mints one fresh skolem per parameter and returns the substitution replacing
@@ -3958,6 +3962,27 @@ func (c *Context) freshTypeArgs(ft *soltype.FuncType, lvl int, lts []soltype.Lif
 		}
 	}
 	return args
+}
+
+// freshenElidedLifetimes returns ft with a fresh lifetime in place of each lifetime parameter
+// marked Elided and that parameter dropped from its binder. It returns ft itself when it has none.
+func (c *Context) freshenElidedLifetimes(ft *soltype.FuncType) *soltype.FuncType {
+	var elided, kept []*soltype.LifetimeParam
+	var fresh []soltype.Lifetime
+	for _, lp := range ft.LifetimeParams {
+		if !lp.Elided {
+			kept = append(kept, lp)
+			continue
+		}
+		elided = append(elided, lp)
+		fresh = append(fresh, c.freshLifetime(lp.Var.Level))
+	}
+	if len(elided) == 0 {
+		return ft
+	}
+	cp := *ft
+	cp.LifetimeParams = kept
+	return cp.Accept(newTypeSubst(nil, nil, elided, fresh), soltype.Positive).(*soltype.FuncType)
 }
 
 // freshLifetimeArgs mints a fresh lifetime at lvl for each of ft's lifetime parameters and

@@ -1749,6 +1749,16 @@ how the lifetime is written, elided, inferred, and checked:
    // error: the return type borrows from 'a' or 'b', and elision cannot tell which; write a lifetime, as in `fn pick<'x>(a: &'x Flat, b: &Flat) -> &'x Flat`
    ```
 
+   A borrow in a function type's own parameter, as in `f: fn (x: &T) -> U`,
+   takes a lifetime the function type quantifies. The value passed for `f` must
+   accept a borrow of any lifetime, so `U` cannot be a borrow of `x`. Passing
+   `fn id<A>(x: A) -> A` for `f` with an object `T` is rejected with
+   `CallbackBorrowEscapeError`. A function type may instead name a lifetime the
+   enclosing signature declares, as
+   `fn lend<'a, T, U>(b: &'a T, f: fn (x: &'a T) -> U) -> U` does. Then `U` may
+   be a borrow of `x`, and it borrows from `b`. A method written in an object
+   type or an interface does not quantify its elided parameter lifetimes yet.
+
    A signature with no input lifetime gives a returned borrow a fresh lifetime,
    which L1 decides. A return type that holds both a function type and a
    borrow applies each rule to its own part.

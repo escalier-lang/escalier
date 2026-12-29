@@ -612,6 +612,8 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// returnElision reads the lifetimes the bounds, the receiver and the parameters mint after
 	// inputMark to decide the return type's.
 	inputMark := c.ctx.lifetimeCounter
+	// A callback written in a parameter may name a lifetime this signature binds.
+	restoreSigScope := c.enterSignatureLifetimeScope(sig.LifetimeParams, signatureAnns(sig.Params, sig.Return, sig.Throws), lvl)
 	declScope := scope
 	var typeParams []*soltype.TypeParam
 	if len(sig.TypeParams) > 0 {
@@ -919,6 +921,9 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	if sig.Return != nil && !sig.Async && !sig.Gen {
 		retAnnT, retAnnOK = c.resolveReturnAnn(declScope, sig.Return, lvl, retLts)
 	}
+	// Every part of the signature is resolved. The checks below read enclosingLifetimes as the
+	// lifetimes declared outside this signature, so its own names leave it here.
+	restoreSigScope()
 	// The body has to work for every instantiation its type parameters' bounds allow, so
 	// those parameters are rigid from the walk of the body on. They stay rigid after it,
 	// since a constraint the body records through a sibling's binding var reaches a
@@ -2405,8 +2410,13 @@ func (c *checker) calleeTarget(lvl int, e *ast.CallExpr, callee soltype.Type, fr
 			fn = c.ctx.bindFuncBinderInPlace(fn)
 			callee = fn
 		} else {
+			// A binder of lifetimes alone has no type parameter for a body to link, so a copy of
+			// it replaces a callee that only this call reads, as the in-place binding above does.
+			// That keeps a mismatch blamed on its argument for
+			// `val f: fn (x: &T) -> U = …`.
+			replaces := isClassValue || (fresh && len(fn.TypeParams) == 0 && isSoleSignature(callee, fn))
 			fn = c.ctx.instantiateFuncBinder(fn, lvl)
-			if isClassValue {
+			if replaces {
 				callee = fn
 			} else {
 				secondInstance = true

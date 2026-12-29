@@ -1855,6 +1855,10 @@ func (p *namedPrinter) scopeLifetimeNames(lps []*LifetimeParam) func() {
 			name, had := p.ltNames[lp.Var]
 			saved[lp.Var] = prior{name: name, had: had}
 		}
+		if lp.Elided {
+			delete(p.ltNames, lp.Var)
+			continue
+		}
 		name := lp.Name
 		if name == "" {
 			for name = lifetimeParamName(next); taken.Contains(name); name = lifetimeParamName(next) {
@@ -1890,8 +1894,11 @@ func (p *namedPrinter) lifetimeParamBinders(lps []*LifetimeParam) []string {
 // describes, with the bounds extra lists for the parameter's variable after the ones it
 // declares. A bound already declared is not repeated. A nil extra adds nothing.
 func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[*LifetimeVar][]*LifetimeVar) []string {
-	binders := make([]string, len(lps))
-	for i, lp := range lps {
+	binders := make([]string, 0, len(lps))
+	for _, lp := range lps {
+		if lp.Elided {
+			continue
+		}
 		var rendered []string
 		seen := set.NewSet[string]()
 		add := func(b Lifetime) {
@@ -1911,10 +1918,13 @@ func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[
 		if len(rendered) > 0 {
 			s += ": " + strings.Join(rendered, " & ")
 		}
-		binders[i] = s
+		binders = append(binders, s)
 	}
 	return binders
 }
+
+// ParamName renders the pattern of the i-th parameter p of a function type as the printer does.
+func ParamName(p *FuncParam, i int) string { return paramName(p, i) }
 
 // paramName renders p.Pattern. M1's only Pat concrete is IdentPat; a nil or
 // otherwise-unknown pattern falls back to a positional name ("arg0", "arg1",

@@ -978,6 +978,46 @@ func (c *checker) enterLifetimeScope(own []*ast.LifetimeParam) (restore func()) 
 	}
 }
 
+// enterSignatureLifetimeScope adds to enclosingLifetimes each name own binds that a function
+// type written in anns writes, so that function type resolves the name to the signature's
+// lifetime. It returns a function that restores the scope in force before. own is the signature's
+// `<…>` clause and anns are the annotations of its positions, nil for one left out. It runs while
+// the signature's named-lifetime scope is installed. A name no function type writes is left out,
+// so it stays uninterned for signatureLifetimeNames when no position writes it.
+func (c *checker) enterSignatureLifetimeScope(own []*ast.LifetimeParam, anns []ast.TypeAnn, lvl int) (restore func()) {
+	saved := c.enclosingLifetimes
+	if len(own) == 0 {
+		return func() {}
+	}
+	var col lifetimeUseCollector
+	for _, ann := range anns {
+		if ann != nil {
+			ann.Accept(&col)
+		}
+	}
+	scope := maps.Clone(saved)
+	if scope == nil {
+		scope = map[string]*soltype.LifetimeVar{}
+	}
+	for _, p := range own {
+		if col.nested.Contains(p.Name) {
+			scope[p.Name] = c.namedLifetime(p.Name, lvl)
+		}
+	}
+	c.enclosingLifetimes = scope
+	return func() { c.enclosingLifetimes = saved }
+}
+
+// signatureAnns returns the annotations a signature writes in its parameters, its return type and
+// its throws clause. An entry is nil for a position left unannotated.
+func signatureAnns(params []*ast.Param, ret, throws ast.TypeAnn) []ast.TypeAnn {
+	anns := make([]ast.TypeAnn, 0, len(params)+2)
+	for _, p := range params {
+		anns = append(anns, p.TypeAnn)
+	}
+	return append(anns, ret, throws)
+}
+
 // enterDeclLifetimeScope installs lts as declLifetimes and returns a function that restores
 // the scopes in force before. While it is installed, enclosingLifetimes, enclosingBounds and
 // enclosingOwners are empty.

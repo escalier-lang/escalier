@@ -461,7 +461,7 @@ func rewriteLtParams(
 				out = append([]*soltype.LifetimeParam(nil), lps...)
 				changed = true
 			}
-			out[i] = &soltype.LifetimeParam{Name: lp.Name, Var: nv, Bounds: nb}
+			out[i] = &soltype.LifetimeParam{Name: lp.Name, Var: nv, Bounds: nb, Elided: lp.Elided}
 		}
 	}
 	return out, changed

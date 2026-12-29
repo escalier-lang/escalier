@@ -466,10 +466,14 @@ func (tp *TypeParam) AllLowerBounds() []Type {
 // shared by a function's or class's own lifetime params such as `fn get<'a>` and `class Ref<'a, T>`.
 // Var is minted one level deeper and freshened per use; Bounds are the outlives constraints, where
 // `<'b: 'a>` gives 'b the single bound 'a. Name keeps the source name for display.
+//
+// Elided marks a parameter of a function type whose source left the lifetime out, as
+// `fn (x: &T) -> U` does. It renders with no binder, and each borrow at it as a bare `&`.
 type LifetimeParam struct {
 	Name   string
 	Var    *LifetimeVar
 	Bounds []Lifetime // outlives constraints; nil ⇒ unconstrained
+	Elided bool
 }
 
 // TupleType is a tuple type. Inexact follows the ObjectType/FuncType convention:

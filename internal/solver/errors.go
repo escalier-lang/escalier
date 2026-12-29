@@ -2818,6 +2818,27 @@ func (e *LifetimeBinderNotSatisfiedError) Message() string {
 	return fmt.Sprintf("the caller of this signature chooses %s, but the value requires %s", e.Name, e.Requires)
 }
 
+// CallbackBorrowEscapeError fires when a function keeps a borrow of its argument in a type its
+// destination fixes across calls. Passing `fn id<A>(x: A) -> A` as `f: fn (x: &T) -> U` would make
+// `U` a borrow of `x`, which nothing relates to the value `x` borrows. Node is the site.
+type CallbackBorrowEscapeError struct {
+	Node ast.Node
+}
+
+func (*CallbackBorrowEscapeError) isSolverError() {}
+
+// Span is the site's span, and an empty one for a trial's error no caller has blamed yet.
+func (e *CallbackBorrowEscapeError) Span() ast.Span {
+	if e.Node == nil {
+		return ast.Span{}
+	}
+	return e.Node.Span()
+}
+func (e *CallbackBorrowEscapeError) Related() []ast.Span { return nil }
+func (e *CallbackBorrowEscapeError) Message() string {
+	return "this function keeps a borrow of its argument after it returns, but the type it is checked against does not say how long that borrow lives"
+}
+
 // UndeclaredLifetimeError fires when a signature uses a named lifetime that its own
 // `<…>` quantifier list does not bind. A `&'x` borrow or a bound's right-hand side
 // names `'x`, but no `<'x>` binder introduces it, so the name is a forgotten
