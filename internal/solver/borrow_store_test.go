@@ -554,6 +554,139 @@ func TestMethodCallStoreEdge(t *testing.T) {
 	}
 }
 
+// TestCallStoreEdgeOwnedSource covers a store whose source parameter is owned. The argument is
+// moved, and the borrows it holds live on in the target for as long as the target is used.
+func TestCallStoreEdgeOwnedSource(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"ATypeParameter": {
+			src: `
+				declare fn put<T>(a: &mut {v: T}, b: T) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					put(&mut a, &o)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+			want: []string{"8:6-8:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"ATypeParameterAfterTheLastUse": {
+			src: `
+				declare fn put<T>(a: &mut {v: T}, b: T) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					put(&mut a, &o)
+					o.x = 2
+					return s.x
+				}
+			`,
+		},
+		"AnUnrelatedTypeParameter": {
+			src: `
+				declare fn put<T, U>(a: &mut {v: T}, b: U) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					put(&mut a, &o)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+		},
+		"AValueType": {
+			src: `
+				declare fn put<T>(a: &mut {v: T}, b: T) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a = {v: 1}
+					put(&mut a, o.x)
+					o.x = 2
+					return a.v
+				}
+			`,
+		},
+		"AnOwnedObject": {
+			src: `
+				declare fn put<'a>(a: &mut {v: &'a {x: number}}, b: {v: &'a {x: number}}) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					put(&mut a, {v: &o})
+					o.x = 2
+					return a.v.x
+				}
+			`,
+			want: []string{"8:6-8:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"ARestParameter": {
+			src: `
+				declare fn put<T>(a: &mut {v: T}, ...b: Array<T>) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					put(&mut a, &s, &o)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+			want: []string{"8:6-8:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AGenericClassMethod": {
+			src: `
+				class Box<T> {
+					v: T,
+					constructor(&mut self, v: T) { self.v = v },
+					set(&mut self, x: T) -> undefined { self.v = x },
+				}
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut b = Box(&s)
+					b.set(&o)
+					o.x = 2
+					return b.v.x
+				}
+			`,
+			want: []string{"12:6-12:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AnOwnedReceiver": {
+			src: `
+				class Box<T> {
+					v: T,
+					constructor(&mut self, v: T) { self.v = v },
+					moveInto(self, out: &mut {v: T}) -> undefined { out.v = self.v },
+				}
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					Box(&o).moveInto(&mut a)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+			want: []string{"12:6-12:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
 // TestCallStoreEdgeNonStores covers the signatures that share a lifetime without declaring a
 // store, so the call records nothing and the locals it borrows stay free. Each pairs with a
 // case in TestCallStoreEdge that does record an edge on the same source shape.
