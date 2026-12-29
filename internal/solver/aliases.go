@@ -132,6 +132,8 @@ type aliasShell struct {
 	// def is the registered AliasDef preBindAlias inserted with a nil Body; inferAliasBody
 	// fills its Body once every sibling identity in the component is bound.
 	def *AliasDef
+	// declLt is the lifetime bindDeclLifetimes gave the alias, or nil for none.
+	declLt soltype.Lifetime
 	// symbolOwner is the path of the value that names the unique symbols an object body
 	// declares, such as `t` for `declare val t: T`, and empty when no value does. See
 	// symbolOwners.
@@ -193,7 +195,10 @@ func (c *checker) preBindAlias(scope *Scope, lvl int, decl *ast.TypeDecl, ns str
 	var typeParams []*soltype.TypeParam
 	if len(decl.TypeParams) > 0 {
 		declScope = scope.Child()
+		// An argument carries its own lifetimes, so a bound accepts one that holds a borrow.
+		restore := c.elideFuncsAs(elideFresh)
 		typeParams = c.resolveTypeParams(declScope, lvl, decl.TypeParams)
+		restore()
 	}
 	c.reportDuplicateLifetimeParams(decl.LifetimeParams)
 	lifetimeParams := c.resolveLifetimeParams(lvl, decl.LifetimeParams)
@@ -249,10 +254,10 @@ func (c *checker) resolveLifetimeParams(lvl int, ltParams []*ast.LifetimeParam) 
 func (c *checker) inferAliasBody(sh *aliasShell) {
 	defer markDeclOwnedLifetimes(sh.def)
 
-	// An alias names a type for every place that writes it, so a function type written with
-	// no lifetime in its body holds no borrow, as it does in a module-level binding.
-	defer c.elideFuncsAs(elideStatic)()
-	defer c.enterElisionDecl(sh.decl.Name, true)()
+	// Each place that names the alias picks the alias's lifetime, so a lifetime the body leaves
+	// out is that one.
+	defer c.elideDeclAs(sh.declLt)()
+	defer c.enterElisionDecl(sh.decl.Name, sh.decl.LifetimeParams)()
 	prevNS := c.classNamespace
 	c.classNamespace = sh.ns
 	defer func() { c.classNamespace = prevNS }()
@@ -339,12 +344,20 @@ func (c *checker) buildAliasInstance(scope *Scope, at *soltype.AliasType, ref *a
 }
 
 // resolveLifetimeArgs resolves a reference's `<'a, ...>` lifetime arguments and checks their
-// count against the referenced declaration's lifetime parameters, which have no default. A
+// count against the referenced declaration's lifetime parameters. A reference to an interface or
+// a type alias that writes none takes the one elidedAliasLifetime picks for each. Any other
 // mismatch reports a LifetimeArgArityMismatchError and recovers with fresh lifetimes. An
 // alias reference and a class reference are checked the same way, so both resolve here.
 func (c *checker) resolveLifetimeArgs(ref *ast.TypeRefTypeAnn, kind TypeDeclKind, ltParams []*soltype.LifetimeParam, lvl int) []soltype.Lifetime {
 	total := len(ltParams)
 	got := len(ref.LifetimeArgs)
+	if got == 0 && kind != ClassDeclKind {
+		args := make([]soltype.Lifetime, total)
+		for i := range args {
+			args[i] = c.elidedAliasLifetime(lvl)
+		}
+		return args
+	}
 	if got != total {
 		c.report(&LifetimeArgArityMismatchError{
 			Ref:      ref,

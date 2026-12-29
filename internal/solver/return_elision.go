@@ -14,9 +14,12 @@ import (
 // leaves out, while the return type's own level resolves. A function type inside the return
 // type is a signature of its own, so its positions are outside this elision.
 type returnLifetimes struct {
-	// inputs are the distinct input lifetimes, the ones the receiver and the parameters hold
-	// at the signature's own level.
+	// inputs are the distinct input lifetimes, the ones the receiver, the parameters and the
+	// type parameters' bounds hold at the signature's own level.
 	inputs []soltype.Lifetime
+	// boundsOnly is true when every one of the inputs comes from the bound of a type parameter.
+	// A returned borrow then takes a fresh lifetime tied to them.
+	boundsOnly bool
 	// borrow is the lifetime a returned borrow written with no lifetime takes: the borrowed
 	// receiver's lifetime, or else the one input lifetime. It is nil when neither picks one.
 	borrow soltype.Lifetime
@@ -47,6 +50,7 @@ func (r *returnLifetimes) throwsLifetimes() *returnLifetimes {
 	}
 	return &returnLifetimes{
 		inputs:     r.inputs,
+		boundsOnly: r.boundsOnly,
 		borrow:     r.borrow,
 		owners:     r.owners,
 		suggestion: r.throwsSuggestion,
@@ -58,8 +62,10 @@ func (r *returnLifetimes) throwsLifetimes() *returnLifetimes {
 // is receiver, nil for none, and whose parameters are params, written as recv and sig write
 // them. head is how a suggested signature starts, such as `fn pick` for a function, `peek`
 // for a method, or the empty string for `fn` alone. inScope holds the lifetime names an
-// enclosing class or function binds, which a suggested lifetime must not reuse. It returns nil
-// when the signature has no input lifetime.
+// enclosing class or function binds, which a suggested lifetime must not reuse. implied holds the
+// lifetimes that references to an interface or a type alias took without writing them, which a
+// returned borrow takes only when there is no other input lifetime. typeParams are the
+// signature's own. It returns nil when the signature has no input lifetime.
 func newReturnLifetimes(
 	receiver *soltype.FuncParam,
 	params []*soltype.FuncParam,
@@ -67,6 +73,8 @@ func newReturnLifetimes(
 	sig *ast.FuncSig,
 	head string,
 	inScope set.Set[string],
+	implied set.Set[soltype.Lifetime],
+	typeParams []*soltype.TypeParam,
 ) *returnLifetimes {
 	r := &returnLifetimes{output: "the return type"}
 	seen := map[soltype.Lifetime]bool{}
@@ -101,19 +109,47 @@ func newReturnLifetimes(
 			r.owners = append(r.owners, written)
 		}
 	}
+	// A returned function may hold what a type parameter's bound allows, as the result of
+	// `fn f<T: fn () -> number>(x: T) -> fn () -> number` does. A returned borrow takes the
+	// receiver's or a parameter's lifetime over a bound's, so the bounds are added only once
+	// borrow is settled.
+	collectBounds := func() {
+		for _, tp := range typeParams {
+			if tp.UpperBound != nil {
+				collect(tp.UpperBound)
+			}
+		}
+	}
 	// With no input lifetime, a returned borrow keeps a fresh lifetime that its uses decide,
 	// since L1 lets a function return a borrow of its own local, as
 	// `fn make() -> &{x: number} { val p = {x: 1} return &p }` does.
 	if len(r.inputs) == 0 {
-		return nil
+		collectBounds()
+		if len(r.inputs) == 0 {
+			return nil
+		}
+		r.boundsOnly = true
+		return r
 	}
-	if r.borrow == nil && len(r.inputs) == 1 {
-		r.borrow = r.inputs[0]
+	if r.borrow == nil {
+		var candidates []soltype.Lifetime
+		for _, lt := range r.inputs {
+			if !implied.Contains(lt) {
+				candidates = append(candidates, lt)
+			}
+		}
+		if len(candidates) == 0 {
+			candidates = r.inputs
+		}
+		if len(candidates) == 1 {
+			r.borrow = candidates[0]
+		}
 	}
 	if r.borrow == nil && len(r.owners) > 1 {
 		r.suggestion = suggestLifetime(recv, sig, head, inScope, false)
 		r.throwsSuggestion = suggestLifetime(recv, sig, head, inScope, true)
 	}
+	collectBounds()
 	return r
 }
 
@@ -130,13 +166,21 @@ func (c *checker) lifetimeNamesInScope() set.Set[string] {
 }
 
 // returnBorrowLifetime returns the lifetime a borrow written with no lifetime takes at the
-// return type's own level. Under a throws clause's elision it is a fresh lifetime tied to
-// every input. Otherwise, when elision picks none, it reports AmbiguousReturnLifetimeError
+// return type's own level. It is a fresh lifetime tied to every input when all of them come from
+// the bounds of type parameters. Under a throws clause's elision it is a fresh lifetime tied to every
+// input. Otherwise, when elision picks none, it reports AmbiguousReturnLifetimeError
 // against ann once and returns a fresh lifetime at lvl.
 func (c *checker) returnBorrowLifetime(ann ast.Node, lvl int) soltype.Lifetime {
 	r := c.retLts
 	if r.borrow != nil {
 		return r.borrow
+	}
+	if r.boundsOnly {
+		// The result may borrow what an argument holds, as `x.p` does in
+		// `fn f<T: J>(x: T) -> &{x: number} { return x.p }`.
+		lt := c.ctx.freshLifetime(lvl)
+		c.tieToInputs(lt)
+		return lt
 	}
 	if !r.reported {
 		r.reported = true

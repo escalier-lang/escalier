@@ -187,7 +187,7 @@ func TestForInOverAnIntersection(t *testing.T) {
 				interface Seq<T> extends Iterator<T> { [Symbol.iterator]() -> Seq<T> }
 				fn use(s: Seq<number>) -> number { for x in s { return x } }
 			`,
-			want: "fn (s: Seq<number>) -> number",
+			want: "fn <'a>(s: Seq<'a, number>) -> number",
 		},
 		{
 			name: "AnInheritedMemberAnswers",
@@ -207,7 +207,7 @@ func TestForInOverAnIntersection(t *testing.T) {
 				interface Seq extends Base { [Symbol.iterator]() -> Iterator<string> }
 				fn use(s: Seq) -> string { for x in s { return x } }
 			`,
-			want: "fn (s: Seq) -> string",
+			want: "fn <'a>(s: Seq<'a>) -> string",
 		},
 		{
 			// The second arm's member demands an argument, so the first arm answers.
@@ -216,7 +216,7 @@ func TestForInOverAnIntersection(t *testing.T) {
 				type Seq = Iterable<number> & {[Symbol.iterator](&self, hint: string) -> Iterator<string>}
 				fn use(s: Seq) -> number { for x in s { return x } }
 			`,
-			want: "fn (s: Seq) -> number",
+			want: "fn <'a>(s: Seq<'a>) -> number",
 		},
 		{
 			// Both arms expand `Wrap`. The lookup reads the second arm first, and

@@ -116,7 +116,7 @@ func TestAnnKeyNamesOneMember(t *testing.T) {
 		{
 			name:  "MethodKey",
 			src:   "declare val sym: unique symbol\ntype T = {[sym](&self) -> number}",
-			types: map[string]string{"T": "{[sym]() -> number}"},
+			types: map[string]string{"T": "{'a [sym]() -> number}"},
 		},
 		{
 			name:  "GetterKey",

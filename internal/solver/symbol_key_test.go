@@ -18,7 +18,7 @@ func TestSymbolKeyedMemberResolvesAndRendersBack(t *testing.T) {
 		{
 			name: "AMethodKeyedOffASymbol",
 			src:  `type Seq = { [Symbol.iterator](&self) -> number }`,
-			want: "{[Symbol.iterator]() -> number}",
+			want: "{'a [Symbol.iterator]() -> number}",
 		},
 		{
 			name: "APropertyKeyedOffASymbol",
@@ -35,13 +35,13 @@ func TestSymbolKeyedMemberResolvesAndRendersBack(t *testing.T) {
 			// keep apart for the closed set to be sound.
 			name: "TwoSymbolsAreTwoMembers",
 			src:  `type Both = { [Symbol.iterator](&self) -> number, [Symbol.asyncIterator](&self) -> string }`,
-			want: "{[Symbol.iterator]() -> number, [Symbol.asyncIterator]() -> string}",
+			want: "{'a [Symbol.iterator]() -> number, 'a [Symbol.asyncIterator]() -> string}",
 		},
 		{
 			// A symbol-keyed member sits beside an ordinary one under one object.
 			name: "BesideAnOrdinaryMember",
 			src:  `type Seq = { length: number, [Symbol.iterator](&self) -> number }`,
-			want: "{length: number, [Symbol.iterator]() -> number}",
+			want: "{length: number, 'a [Symbol.iterator]() -> number}",
 		},
 	}
 	for _, tt := range tests {
@@ -61,7 +61,7 @@ func TestARenderedSymbolKeyParsesBackToItself(t *testing.T) {
 	_, types, errs := inferSource(t, `type Seq = { [Symbol.iterator](&self) -> number }`)
 	require.Empty(t, errorMessagesOf(errs))
 
-	_, roundTripped, errs := inferSource(t, `type Seq = `+types["Seq"])
+	_, roundTripped, errs := inferSource(t, `type Seq<'a> = `+types["Seq"])
 	require.Empty(t, errorMessagesOf(errs))
 	require.Equal(t, types["Seq"], roundTripped["Seq"])
 }

@@ -155,7 +155,8 @@ type returnEdge struct {
 // when it is not nil, to the positions of the return type whose lifetime a lifetime of the
 // argument flows into, as lifetimeFlowsInto decides. Every lifetime a source position's type
 // mentions counts, the way callStoreEdges reads a source. A position whose type mentions no
-// lifetime takes no edge. When a walk of the position or of the return type exhausts its
+// lifetime takes no edge. A type variable in the position counts the lifetimes its upper bounds
+// mention. When a walk of the position or of the return type exhausts its
 // allowance, the position takes a `direct` edge at the whole result.
 func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam) []returnEdge {
 	if fn.Ret == nil {
@@ -174,6 +175,16 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 	// argument's own.
 	add := func(i int, t, own soltype.Type) {
 		lts, truncated := lifetimeVarsIn(ctx, t)
+		// An argument of type T holds what T's bound allows, as in `fn f<T: I>(x: T) -> I`,
+		// where I's lifetime is written only in the bound.
+		vars := &typeVarFinder{}
+		t.Accept(vars, soltype.Positive)
+		for _, tv := range vars.found {
+			for _, bound := range tv.UpperBounds {
+				more, cut := lifetimeVarsIn(ctx, bound)
+				lts, truncated = append(lts, more...), truncated || cut
+			}
+		}
 		if !truncated && len(lts) == 0 {
 			return
 		}
@@ -467,6 +478,18 @@ func (w *lifetimeWalk) walkAlias(t *soltype.AliasType, base []placeSeg) {
 				w.truncated = true
 				return
 			}
+			// A substituted body is a fresh node at each expansion, so onPath recognizes a
+			// recursive reference by its canonical identity instead.
+			key := w.ctx.internAlias(t)
+			if key != t && w.onPath.Contains(key) {
+				return
+			}
+			w.onPath.Add(key)
+			defer func() {
+				if key != t {
+					w.onPath.Remove(key)
+				}
+			}()
 			w.aliasDepthLeft--
 			defer func() { w.aliasDepthLeft++ }()
 			w.walk(w.ctx.expandAlias(t), base)
@@ -505,6 +528,23 @@ func (w *lifetimeWalk) walkObjElem(elem soltype.ObjTypeElem, base []placeSeg) {
 		}
 	}
 }
+
+// typeVarFinder records each type variable in the type it visits, outside any function type.
+type typeVarFinder struct {
+	found []*soltype.TypeVarType
+}
+
+func (v *typeVarFinder) EnterType(t soltype.Type, _ soltype.Polarity) soltype.EnterResult {
+	switch t := t.(type) {
+	case *soltype.TypeVarType:
+		v.found = append(v.found, t)
+	case *soltype.FuncType:
+		return soltype.EnterResult{SkipChildren: true}
+	}
+	return soltype.EnterResult{}
+}
+
+func (*typeVarFinder) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
 
 // storeExprAt returns the expression at store position i: the receiver at selfIndex, and the
 // argument at that index otherwise. ok is false when the position names nothing, which covers

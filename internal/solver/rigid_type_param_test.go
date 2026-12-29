@@ -224,7 +224,7 @@ fn f<T: Sink<U>, U>(x: T, d: U) -> U { return g(x, d) }
 val s: Sink<number> = {set: fn (x: number) -> number { return 1 }}
 val n: number = f(s, 5)`,
 			binding: "f",
-			want:    "fn <T: Sink<U>, U>(x: T, d: U) -> U",
+			want:    "fn <T: Sink<'a, U>, U, 'a>(x: T, d: U) -> U",
 		},
 		{
 			// The declared relation is what `T <: B` follows from. Naming two parameters, it

@@ -73,7 +73,6 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				interface I { m(&self) -> number }
 				fn f(p: &{x: number}) -> I { return Holder(p) }
 			`,
-			want: []string{"9:13-9:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInterface": {
 			src: holder + `
@@ -81,7 +80,6 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare fn take(t: &I) -> number
 				fn f(p: &{x: number}) -> number { return take(&Holder(p)) }
 			`,
-			want: []string{"10:13-10:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		"PassedAsAnInlineType": {
 			src: holder + `
@@ -128,7 +126,6 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 				declare fn take(t: Get<&{x: number}>) -> number
 				fn f(p: &{x: number}, q: &{x: number}) -> number { return take(Pair(q, p)) }
 			`,
-			want: []string{"19:13-19:25: the body keeps 'p' for the whole program, but the signature does not write its lifetime; write `'static` on its borrow"},
 		},
 		// The lifetime of the borrow `peek` returns belongs to the interface's body, so the type
 		// of `sink` does not expose it.

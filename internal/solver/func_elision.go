@@ -12,14 +12,18 @@ type funcElision int
 
 const (
 	// elideStatic gives the function type no lifetime, so it holds no borrow that ends before
-	// 'static. It applies outside function signatures and bodies: in a module-level binding's
-	// annotation, a class field, an interface, a type alias, and the fields and elements inside
-	// those.
+	// 'static. It applies in a module-level binding's annotation, a class field, and the fields
+	// and elements inside those. It also applies in an interface or a type alias that has
+	// several lifetime parameters or that the standard library declares.
 	elideStatic funcElision = iota
 	// elideFresh gives the function type a fresh lifetime, the way an elided `&` gets one. It
-	// applies in a parameter, in a return type whose signature has an input lifetime, and in
-	// an annotation inside a body.
+	// applies in a parameter, in a return type whose signature has an input lifetime, in an
+	// annotation inside a body, in the pattern of a conditional type, and in the bound of a type
+	// parameter outside a class.
 	elideFresh
+	// elideDecl gives the function type c.declLt, the lifetime of the interface or type alias
+	// whose body is resolving.
+	elideDecl
 )
 
 // elideFuncsAs makes mode the elision of a function type written with no lifetime, and returns
@@ -31,25 +35,29 @@ func (c *checker) elideFuncsAs(mode funcElision) (restore func()) {
 }
 
 // elidedFuncLifetime returns the lifetime of a function type written with no lifetime at the
-// current position. It is nil, which reads as 'static, under elideStatic, and a fresh lifetime
-// at lvl under elideFresh.
+// current position. It is nil, which reads as 'static, under elideStatic. It is a fresh
+// lifetime at lvl under elideFresh, and c.declLt under elideDecl.
 func (c *checker) elidedFuncLifetime(lvl int) soltype.Lifetime {
-	if c.fnElision == elideFresh {
+	switch c.fnElision {
+	case elideFresh:
 		return c.ctx.freshLifetime(lvl)
+	case elideDecl:
+		return c.declLt
+	default:
+		return nil
 	}
-	return nil
 }
 
 // enterElisionDecl makes the declaration that name declares the one elidedIn returns, and
-// returns a function that restores the one in force before the call. alias reports whether it
-// is a type alias rather than an interface.
-func (c *checker) enterElisionDecl(name *ast.Ident, alias bool) (restore func()) {
+// returns a function that restores the one in force before the call. params is the
+// declaration's `<'a>` list.
+func (c *checker) enterElisionDecl(name *ast.Ident, params []*ast.LifetimeParam) (restore func()) {
 	saved := c.elisionDecl
-	c.elisionDecl = &soltype.ElidedLifetime{
-		Decl:   name.Name,
-		Alias:  alias,
-		Stdlib: name.Span().SourceID >= stdlibSourceIDBase,
+	in := &soltype.ElidedLifetime{Decl: name.Name}
+	if len(params) > 0 {
+		in.Param = "'" + params[0].Name
 	}
+	c.elisionDecl = in
 	return func() { c.elisionDecl = saved }
 }
 
@@ -66,11 +74,11 @@ func (c *checker) elidedIn(lt soltype.Lifetime, method string) *soltype.ElidedLi
 }
 
 // returnElision returns the elision of a signature's return type. inputMark is the lifetime
-// counter before the signature's receiver and parameters resolved, and lifetimeParams is the
-// signature's `<'a>` list. The return type takes elideFresh when the signature has an input
-// lifetime, which is a lifetime its receiver or parameters minted or one it declares, so a
-// function it returns may hold what the input borrows. It takes elideStatic otherwise, since
-// a function returned from a signature with no input lifetime has nothing to borrow from.
+// counter before the signature's type parameters, receiver and parameters resolved, and
+// lifetimeParams is the signature's `<'a>` list. The return type takes elideFresh when the
+// signature has an input lifetime, so a function it returns may hold what the input borrows. An
+// input lifetime is one the signature declares or one that its receiver, its parameters or its
+// type parameters' bounds minted. The return type takes elideStatic otherwise, since a function returned from a signature with no input lifetime has nothing to borrow from.
 func (c *checker) returnElision(inputMark int, lifetimeParams []*ast.LifetimeParam) funcElision {
 	if c.ctx.lifetimeCounter > inputMark || len(lifetimeParams) > 0 {
 		return elideFresh

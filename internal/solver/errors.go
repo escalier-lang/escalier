@@ -2777,18 +2777,16 @@ func elidedLifetimeReason(in *soltype.ElidedLifetime) string {
 	return what + " has no lifetime, which means 'static there"
 }
 
-// elidedLifetimeFix returns the clause that suggests a lifetime parameter for the interface or
-// type alias `in` names. It is "" for a standard library declaration.
+// elidedLifetimeFix returns the clause that suggests writing one of the lifetimes the
+// declaration `in` names declares, or "" when it declares none.
 func elidedLifetimeFix(in *soltype.ElidedLifetime) string {
 	switch {
-	case in.Stdlib:
+	case in.Param == "":
 		return ""
-	case in.Method != "" && !in.Alias:
-		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `interface %s<'a> {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
 	case in.Method != "":
-		return fmt.Sprintf(", or give `%s` a lifetime parameter, as in `type %s<'a> = {'a %s(…) -> …}`", in.Decl, in.Decl, in.Method)
+		return fmt.Sprintf(", or write one of `%s`'s lifetimes on it, as in `%s %s(…) -> …`", in.Decl, in.Param, in.Method)
 	default:
-		return fmt.Sprintf(", or give `%s` a lifetime parameter `'a` and write `'a fn (…) -> …`", in.Decl)
+		return fmt.Sprintf(", or write one of `%s`'s lifetimes on it, as in `%s fn (…) -> …`", in.Decl, in.Param)
 	}
 }
 

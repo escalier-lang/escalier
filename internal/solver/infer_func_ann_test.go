@@ -29,21 +29,21 @@ func TestInferFuncAliasAnnotation(t *testing.T) {
 				type Foo = fn(a: number, b: string) -> boolean
 				val foo: Foo = fn (a, b) { return true }
 			`,
-			want: "Foo",
+			want: "Foo<'static>",
 		},
 		"ParamsTakeTheAliasTypes": {
 			src: `
 				type Foo = fn(a: number, b: string) -> string
 				val foo: Foo = fn (a, b) { return b }
 			`,
-			want: "Foo",
+			want: "Foo<'static>",
 		},
 		"MismatchedBodyRejected": {
 			src: `
 				type Foo = fn(a: number, b: string) -> boolean
 				val foo: Foo = fn (a, b) { return a }
 			`,
-			want: "Foo",
+			want: "Foo<'static>",
 			errs: []string{"3:20-3:42: cannot constrain number <: boolean"},
 		},
 	}

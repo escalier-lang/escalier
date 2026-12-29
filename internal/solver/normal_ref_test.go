@@ -34,10 +34,11 @@ func refObj(t *testing.T, src string) soltype.RefInner {
 	return obj
 }
 
-// normScheme renders a normal form the way a signature carrying it would read, so
-// two distinct lifetimes show as two names rather than as two bare `&`s.
-func normScheme(c *Context, ty soltype.Type) string {
-	return soltype.PrintAsScheme(c.mkDNF(ty, soltype.Positive).toType())
+// normAlias renders the normal form of ty as the body of a type alias called R, so two
+// distinct lifetimes show as two names rather than as two bare `&`s.
+func normAlias(t *testing.T, c *Context, ty soltype.Type) string {
+	t.Helper()
+	return printAsAlias(t, "R", c.mkDNF(ty, soltype.Positive).toType())
 }
 
 // TestRefAtomMerge asserts which pairs of borrow atoms fuse and what the fusion
@@ -61,8 +62,8 @@ func TestRefAtomMerge(t *testing.T) {
 				obj := refObj(t, "{x: number}")
 				return borrow(true, c.freshLifetime(0), obj), borrow(true, c.freshLifetime(0), obj)
 			},
-			union: "<'a, 'b> (&'a mut {x: number} | &'b mut {x: number})",
-			inter: "<'a, 'b> (&'a mut {x: number} & &'b mut {x: number})",
+			union: "type R<'a, 'b> = &'a mut {x: number} | &'b mut {x: number}",
+			inter: "type R<'a, 'b> = &'a mut {x: number} & &'b mut {x: number}",
 		},
 		{
 			// One shared lifetime combines to itself, so two borrows over one pointee
@@ -73,8 +74,8 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(true, lt, obj), borrow(true, lt, obj)
 			},
-			union: "<'a> &'a mut {x: number}",
-			inter: "<'a> &'a mut {x: number}",
+			union: "type R<'a> = &'a mut {x: number}",
+			inter: "type R<'a> = &'a mut {x: number}",
 		},
 		{
 			// A mutable borrow's pointee is invariant, so two borrows over different
@@ -85,8 +86,8 @@ func TestRefAtomMerge(t *testing.T) {
 				return borrow(true, c.freshLifetime(0), refObj(t, "{x: number}")),
 					borrow(true, c.freshLifetime(0), refObj(t, "{x: string}"))
 			},
-			union: "<'a, 'b> (&'a mut {x: number} | &'b mut {x: string})",
-			inter: "<'a, 'b> (&'a mut {x: number} & &'b mut {x: string})",
+			union: "type R<'a, 'b> = &'a mut {x: number} | &'b mut {x: string}",
+			inter: "type R<'a, 'b> = &'a mut {x: number} & &'b mut {x: string}",
 		},
 		{
 			// An immutable borrow is read-only, so its pointee combines covariantly and
@@ -97,10 +98,10 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(false, lt, refObj(t, "{x: number}")), borrow(false, lt, refObj(t, "{x: string}"))
 			},
-			union: "<'a> &'a {x: number | string}",
+			union: "type R<'a> = &'a {x: number | string}",
 			// Two exact records naming one field meet field by field, which is what
 			// meetObjects does whether or not a borrow wraps them.
-			inter: "<'a> &'a {x: never}",
+			inter: "type R<'a> = &'a {x: never}",
 		},
 		{
 			// 'static is the bottom of the outlives lattice, so it drops out of the join
@@ -110,8 +111,8 @@ func TestRefAtomMerge(t *testing.T) {
 				obj := refObj(t, "{x: number}")
 				return borrow(true, soltype.Static, obj), borrow(true, c.freshLifetime(0), obj)
 			},
-			union: "<'a> &'a mut {x: number}",
-			inter: "&'static mut {x: number}",
+			union: "type R<'a> = &'a mut {x: number}",
+			inter: "type R = &'static mut {x: number}",
 		},
 		{
 			// An exact record names its whole key set, so nothing is both exactly
@@ -124,8 +125,8 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(false, lt, refObj(t, "{x: number}")), borrow(false, lt, refObj(t, "{y: string}"))
 			},
-			union: "<'a> (&'a {x: number} | &'a {y: string})",
-			inter: "never",
+			union: "type R<'a> = &'a {x: number} | &'a {y: string}",
+			inter: "type R = never",
 		},
 		{
 			// A pointee still under inference is opaque to the atom merges, which have
@@ -136,8 +137,8 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(false, lt, c.freshVar(0)), borrow(false, lt, c.freshVar(0))
 			},
-			union: "<T0, T1, 'a> (&'a T0 | &'a T1)",
-			inter: "<T0, T1, 'a> (&'a T0 & &'a T1)",
+			union: "type R<'a, T0, T1> = &'a T0 | &'a T1",
+			inter: "type R<'a, T0, T1> = &'a T0 & &'a T1",
 		},
 		{
 			// Two unrelated class tags are disjoint, so their meet is `never`. No value
@@ -153,8 +154,8 @@ func TestRefAtomMerge(t *testing.T) {
 			},
 			// A union of two class tags has no single tag that denotes it, so joinAtoms
 			// leaves the pointees alone and both borrows stay.
-			union: "<'a> (&'a Line | &'a Point)",
-			inter: "never",
+			union: "type R<'a> = &'a Line | &'a Point",
+			inter: "type R = never",
 		},
 		{
 			// A union does not distribute over the lifetime and the pointee at once, so
@@ -167,8 +168,8 @@ func TestRefAtomMerge(t *testing.T) {
 				return borrow(false, soltype.Static, refObj(t, "{x: number}")),
 					borrow(false, c.freshLifetime(0), refObj(t, "{x: string}"))
 			},
-			union: "<'a> (&'static {x: number} | &'a {x: string})",
-			inter: "&'static {x: never}",
+			union: "type R<'a> = &'static {x: number} | &'a {x: string}",
+			inter: "type R = &'static {x: never}",
 		},
 		{
 			// An owned cell carries no lifetime, so it is not a borrow and has nothing
@@ -178,8 +179,8 @@ func TestRefAtomMerge(t *testing.T) {
 				obj := refObj(t, "{x: number}")
 				return borrow(true, nil, obj), borrow(true, soltype.Static, obj)
 			},
-			union: "mut {x: number} | &'static mut {x: number}",
-			inter: "mut {x: number} & &'static mut {x: number}",
+			union: "type R = mut {x: number} | &'static mut {x: number}",
+			inter: "type R = mut {x: number} & &'static mut {x: number}",
 		},
 		{
 			// A mutable borrow and an immutable one over one pointee are related by
@@ -190,8 +191,8 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(true, lt, obj), borrow(false, lt, obj)
 			},
-			union: "<'a> (&'a {x: number} | &'a mut {x: number})",
-			inter: "<'a> (&'a {x: number} & &'a mut {x: number})",
+			union: "type R<'a> = &'a {x: number} | &'a mut {x: number}",
+			inter: "type R<'a> = &'a {x: number} & &'a mut {x: number}",
 		},
 		{
 			// One shared lifetime needs no join variable, so the fusion combines the two
@@ -202,8 +203,8 @@ func TestRefAtomMerge(t *testing.T) {
 				lt := c.freshLifetime(0)
 				return borrow(false, lt, refObj(t, "{x: number}")), borrow(false, lt, refObj(t, "{x: 5}"))
 			},
-			union: "<'a> &'a {x: number}",
-			inter: "<'a> &'a {x: 5}",
+			union: "type R<'a> = &'a {x: number}",
+			inter: "type R<'a> = &'a {x: 5}",
 		},
 	}
 
@@ -211,11 +212,11 @@ func TestRefAtomMerge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := &Context{}
 			a, b := tt.build(t, c)
-			require.Equal(t, tt.union, normScheme(c, newUnion(nil, []soltype.Type{a, b})))
+			require.Equal(t, tt.union, normAlias(t, c, newUnion(nil, []soltype.Type{a, b})))
 
 			c = &Context{}
 			a, b = tt.build(t, c)
-			require.Equal(t, tt.inter, normScheme(c, newIntersection(nil, []soltype.Type{a, b})))
+			require.Equal(t, tt.inter, normAlias(t, c, newIntersection(nil, []soltype.Type{a, b})))
 		})
 	}
 }
@@ -334,8 +335,8 @@ func TestNegationInsideBorrowNormalizes(t *testing.T) {
 	ref := borrow(false, c.freshLifetime(0), inner)
 
 	require.Equal(t,
-		"<'a> &'a ({a: number} | {x: number})",
-		soltype.PrintAsScheme(c.normalizeDeep(ref, soltype.Positive)))
+		"type R<'a> = &'a ({a: number} | {x: number})",
+		printAsAlias(t, "R", c.normalizeDeep(ref, soltype.Positive)))
 }
 
 // TestBorrowNarrowingKeepsBorrowsWhole asserts the rule a complement over a borrow

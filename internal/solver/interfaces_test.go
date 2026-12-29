@@ -82,7 +82,7 @@ func TestInterfaceMergeAccumulatesOverloads(t *testing.T) {
 		}
 	`)
 	require.Empty(t, errorMessagesOf(errs))
-	require.Equal(t, "{m(a: number) -> number; m(a: string) -> string, ...}", types["F"])
+	require.Equal(t, "{'a m(a: number) -> number; 'a m(a: string) -> string, ...}", types["F"])
 }
 
 // A getter in one declaration and a setter in another form a pair, so the name
@@ -112,8 +112,8 @@ func TestInterfaceExtendsLeavesTheParentAlone(t *testing.T) {
 		}
 	`)
 	require.Empty(t, errorMessagesOf(errs))
-	require.Equal(t, "{m(a: number) -> number, ...}", types["Base"])
-	require.Equal(t, "Base & {m(a: string) -> string, ...}", types["Child"])
+	require.Equal(t, "{'a m(a: number) -> number, ...}", types["Base"])
+	require.Equal(t, "Base<'a> & {'a m(a: string) -> string, ...}", types["Child"])
 }
 
 // One name declared both as an interface and as another kind of type has two

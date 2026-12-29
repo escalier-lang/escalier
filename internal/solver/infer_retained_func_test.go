@@ -857,7 +857,6 @@ fn f(g: fn () -> undefined) -> Button { return Button(g) }`,
 			src: `type Handler = fn () -> undefined
 declare fn onClick(handler: Handler) -> undefined
 fn f(g: fn () -> undefined) -> undefined { onClick(g) }`,
-			want: []string{"3:6-3:7: 'g' may borrow values that live only during the call, but it is stored where it lives for the whole program; write `g: 'static fn () -> undefined` to keep it"},
 		},
 		// A generator's body starts on the first `next()`, after the call that made it returns.
 		{

@@ -1523,6 +1523,7 @@ func (c *Context) meetFuncs(a, b *soltype.FuncType) (soltype.Type, bool) {
 			Inexact:        a.Inexact || b.Inexact,
 			TypeParams:     nil,
 			LifetimeParams: nil,
+			Lt:             a.Lt,
 		}, true
 	}
 	if len(a.Params) == 1 && equalType(a.Ret, b.Ret) && sameThrows(a, b) {
@@ -1542,6 +1543,7 @@ func (c *Context) meetFuncs(a, b *soltype.FuncType) (soltype.Type, bool) {
 			Inexact:        a.Inexact || b.Inexact,
 			TypeParams:     nil,
 			LifetimeParams: nil,
+			Lt:             a.Lt,
 		}, true
 	}
 	return nil, false
@@ -1566,9 +1568,8 @@ func fusableFuncs(a, b *soltype.FuncType) bool {
 	if len(a.LifetimeParams) > 0 || len(b.LifetimeParams) > 0 {
 		return false
 	}
-	// The fused arrow carries no lifetime, so an arrow with one stays its own atom rather than
-	// lose it.
-	if a.Lt != nil || b.Lt != nil {
+	// The fused arrow carries one lifetime, so two arrows whose lifetimes differ stay apart.
+	if !ltEqual(a.Lt, b.Lt) {
 		return false
 	}
 	if len(a.Params) != len(b.Params) {

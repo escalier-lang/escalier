@@ -690,6 +690,7 @@ func (c *checker) inferComponent(
 		building.Add(sh.qname)
 	}
 	c.ctx.buildingAliases = building
+	c.bindDeclLifetimes(typeShells(aliasShells, interfaceShells))
 	// Resolve each class's type parameters now that every class, enum, and alias identity in
 	// the component is registered, so a bound naming a sibling resolves. A class body waits
 	// for the class's value key, but the parameter list a reference reads — the defaults it

@@ -604,6 +604,10 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// own: a constructor, whose arguments infer the class's parameters instead, and a getter
 	// or setter, which has no call site to instantiate a binder from. A binder written there
 	// is reported as an unsupported feature and the signature infers monomorphically.
+	//
+	// returnElision reads the lifetimes the bounds, the receiver and the parameters mint after
+	// inputMark to decide the return type's.
+	inputMark := c.ctx.lifetimeCounter
 	declScope := scope
 	var typeParams []*soltype.TypeParam
 	if len(sig.TypeParams) > 0 {
@@ -624,11 +628,12 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		c.reportUnsupportedFeature(node, "LifetimeParam")
 	}
 	fnScope := declScope.Child()
-	// A function type written with no lifetime in a parameter gets a fresh one. returnElision
-	// reads the lifetimes the receiver and parameters mint after inputMark to decide the
-	// return type's.
+	// A function type written with no lifetime in a parameter gets a fresh one.
 	defer c.elideFuncsAs(elideFresh)()
-	inputMark := c.ctx.lifetimeCounter
+	// Only this signature's own implied lifetimes decide what its returned borrow takes.
+	savedImplied := c.impliedLts
+	c.impliedLts = nil
+	defer func() { c.impliedLts = savedImplied }()
 	// An instance member binds `self` in its own scope and carries the receiver as its
 	// SelfParam. Both borrow at one lifetime, which a written `&'a self` resolves here in
 	// the member's named-lifetime scope, so the body's `self` and the signature agree with
@@ -821,7 +826,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 	// The clause form belongs to sync functions; the async arm below rejects one.
 	var declaredThrows soltype.Type = &soltype.NeverType{}
 	// A lifetime the return type leaves out takes the one the signature's inputs give it.
-	retLts := newReturnLifetimes(selfParam, params, recv, &sig, signatureHead(node, memberName), c.lifetimeNamesInScope())
+	retLts := newReturnLifetimes(selfParam, params, recv, &sig, signatureHead(node, memberName), c.lifetimeNamesInScope(), c.impliedLts, typeParams)
 	if sig.Throws != nil && !sig.Async {
 		declaredThrows = c.freshAt(lvl)
 		// A borrow the clause writes with no lifetime is tied to every input from the
