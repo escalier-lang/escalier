@@ -91,3 +91,59 @@ func TestWrittenLifetimeWidened(t *testing.T) {
 		})
 	}
 }
+
+// A borrow that a type parameter's bound holds is an input of the signature, so a body that
+// passes it to an output tied to another input is reported.
+func TestABoundsBorrowFlowsIntoAnotherLifetime(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"AnInterfaceBound": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T, q: &{x: number}) -> &{x: number} { return x.p }
+			`,
+			want: []string{"3:42-3:54: the bound of 'T' flows into the return type, but the return type borrows only from 'q'; name a lifetime and write it on the bound of 'T', on 'q' and on the return type"},
+		},
+		"ABorrowBound": {
+			src: `
+				fn f<T: &{x: number}>(x: T, q: &{x: number}) -> &{x: number} { return x }
+			`,
+			want: []string{"2:53-2:65: the bound of 'T' flows into the return type, but the return type borrows only from 'q'; name a lifetime and write it on the bound of 'T', on 'q' and on the return type"},
+		},
+		"AStoreIntoAParameter": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T, out: &mut {p: &{x: number}}) -> undefined { out.p = x.p }
+			`,
+			want: []string{"3:13-3:14: the bound of 'T' flows into 'out', but the signature does not relate their lifetimes; name a lifetime on each and add a bound"},
+		},
+		"AStoreIntoAStaticSlot": {
+			src: `
+				interface J { p: &{x: number} }
+				declare var sink: &'static {x: number}
+				fn f<T: J>(x: T) -> undefined { sink = x.p }
+			`,
+			want: []string{"4:13-4:14: the body keeps the bound of 'T' for the whole program, but the signature does not write its lifetime; write `J<'static>`"},
+		},
+		"TheLifetimeIsWritten": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<'a, T: J<'a>>(x: T, q: &'a {x: number}) -> &'a {x: number} { return x.p }
+			`,
+		},
+		"TheOtherInputIsReturned": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T, q: &{x: number}) -> &{x: number} { return q }
+			`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
