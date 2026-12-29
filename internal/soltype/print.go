@@ -1934,11 +1934,9 @@ func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[
 	return binders
 }
 
-// ParamName renders p.Pattern. M1's only Pat concrete is IdentPat; a nil or
-// otherwise-unknown pattern falls back to a positional name ("arg0", "arg1",
-// ...). M2's destructuring Pat concretes add their own arms here. The optional
-// `?` marker is appended by printFuncTail, not here, so callers that only want
-// the bare name (none today) stay unaffected.
+// ParamName renders the pattern of p, the i-th parameter of a function type, as the printer
+// writes it. A nil or unknown pattern gives a positional name such as "arg0". The `?` of an
+// optional parameter is left out, and printFuncTail adds it.
 func ParamName(p *FuncParam, i int) string {
 	if s, ok := printPat(p.Pattern); ok {
 		return s
