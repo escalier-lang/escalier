@@ -269,3 +269,111 @@ func TestAFunctionPatternMatchesAnyLifetime(t *testing.T) {
 	`)
 	require.Empty(t, messagesWithSpan(t, errs))
 }
+
+// A call that writes a value of type T into one argument from another stores the borrow that T
+// stands for. The borrow is among T's lower bounds, since T has no bound of its own.
+func TestATypeVariableCarriesABorrowIntoAStore(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"OneTypeParameter": {
+			src: `
+				declare fn put<T>(a: &mut {v: T}, b: &{v: T}) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val mut a: {v: &{x: number}} = {v: &s}
+					val b = {v: &o}
+					put(&mut a, &b)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+			want: []string{"9:6-9:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"UnrelatedTypeParameters": {
+			src: `
+				declare fn two<T, U>(a: &mut {v: T}, b: &U) -> undefined
+				fn g() -> number {
+					val mut o = {x: 1}
+					val s = {x: 1}
+					val r = &s
+					val mut a = {v: r}
+					val b = {v: r, w: &o}
+					two(&mut a, &b)
+					o.x = 2
+					return a.v.x
+				}
+			`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// A call's result keeps an argument borrowed when a type variable carries the argument's borrow
+// into it.
+func TestATypeVariableCarriesABorrowIntoAResult(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"AnInterfaceBound": {
+			src: `
+				interface J { p: &{x: number} }
+				fn f<T: J>(x: T) { return x.p }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"7:6-7:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"ATypeParameterInAProperty": {
+			src: `
+				declare fn f<T>(x: {p: T}) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AResultThatHoldsNoBorrow": {
+			src: `
+				fn f<T: {p: &{x: number}}>(x: T) { return x.p.x }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f({p: &o})
+					o.x = 2
+					return r
+				}
+			`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// A function with no return annotation returns the borrow its type parameter's bound holds.
+func TestInferAReturnFromATypeParametersBound(t *testing.T) {
+	values, _, errs := inferSource(t, `
+		interface J { p: &{x: number} }
+		fn f<T: J>(x: T) { return x.p }
+	`)
+	require.Empty(t, messagesWithSpan(t, errs))
+	require.Equal(t, "fn <T: J<'a>, 'a>(x: T) -> &{x: number}", values["f"])
+}

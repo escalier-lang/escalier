@@ -66,3 +66,20 @@ func printAliasDecl(
 	parseModule(t, out)
 	return out
 }
+
+// typeVarFinder records each type variable in the type it visits, outside any function type.
+type typeVarFinder struct {
+	found []*soltype.TypeVarType
+}
+
+func (v *typeVarFinder) EnterType(t soltype.Type, _ soltype.Polarity) soltype.EnterResult {
+	switch t := t.(type) {
+	case *soltype.TypeVarType:
+		v.found = append(v.found, t)
+	case *soltype.FuncType:
+		return soltype.EnterResult{SkipChildren: true}
+	}
+	return soltype.EnterResult{}
+}
+
+func (*typeVarFinder) ExitType(t soltype.Type, _ soltype.Polarity) soltype.Type { return t }
