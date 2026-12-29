@@ -183,9 +183,11 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 			out = append(out, returnEdge{arg: i, direct: true})
 			return
 		}
-		src, isRef := own.(*soltype.RefType)
+		// An argument of type T is itself a borrow when T stands for one, as in
+		// `fn f<T: &{x: number}>(x: T) -> T`.
+		ownLts := borrowLifetimes(own)
 		for _, lv := range lts {
-			direct := isRef && src.Lt == soltype.Lifetime(lv)
+			direct := ownLts.Contains(lv)
 			for _, site := range retLts {
 				// A body-carrying function shares no variable between a parameter and its
 				// return. Instantiating it gives the return's lifetime the parameter's as a
@@ -213,6 +215,33 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 		}
 		add(i, p.Type, own)
 	}
+	return out
+}
+
+// borrowLifetimes returns the lifetime of t when t is a borrow. When t is a type variable it
+// returns the lifetime of each borrow among t's bounds, reached directly or through the bounds
+// of other type variables.
+func borrowLifetimes(t soltype.Type) set.Set[*soltype.LifetimeVar] {
+	out := set.NewSet[*soltype.LifetimeVar]()
+	seen := set.NewSet[*soltype.TypeVarType]()
+	var walk func(soltype.Type)
+	walk = func(t soltype.Type) {
+		switch t := t.(type) {
+		case *soltype.RefType:
+			if lv, ok := t.Lt.(*soltype.LifetimeVar); ok {
+				out.Add(lv)
+			}
+		case *soltype.TypeVarType:
+			if seen.Contains(t) {
+				return
+			}
+			seen.Add(t)
+			for _, b := range slices.Concat(t.LowerBounds, t.UpperBounds) {
+				walk(b)
+			}
+		}
+	}
+	walk(t)
 	return out
 }
 

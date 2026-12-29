@@ -377,3 +377,66 @@ func TestInferAReturnFromATypeParametersBound(t *testing.T) {
 	require.Empty(t, messagesWithSpan(t, errs))
 	require.Equal(t, "fn <T: J<'a>, 'a>(x: T) -> &{x: number}", values["f"])
 }
+
+// A call's result keeps an argument borrowed when the argument is a borrow that a type variable
+// stands for.
+func TestATypeVariableStandsForABorrowedArgument(t *testing.T) {
+	tests := map[string]struct {
+		src  string
+		want []string
+	}{
+		"ABorrowBound": {
+			src: `
+				fn f<T: &{x: number}>(x: T) -> &{x: number} { return x }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"NoBound": {
+			src: `
+				declare fn f<T>(x: T) -> T
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o)
+					o.x = 2
+					return r.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AGenericClass": {
+			src: `
+				class Box<T> { v: T, constructor(&mut self, v: T) { self.v = v } }
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = Box(&o)
+					o.x = 2
+					return r.v.x
+				}
+			`,
+			want: []string{"6:6-6:9: cannot assign to 'o.x' while it is borrowed as immutable"},
+		},
+		"AnUnrelatedTypeParameter": {
+			src: `
+				declare fn f<T, U>(x: T, y: U) -> U
+				fn g() -> number {
+					val mut o = {x: 1}
+					val r = f(&o, 5)
+					o.x = 2
+					return r
+				}
+			`,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, errs := inferSource(t, tt.src)
+			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
