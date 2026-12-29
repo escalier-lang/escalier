@@ -416,6 +416,48 @@ func TestBorrowOfTypeParamIntoOwned(t *testing.T) {
 			}`,
 			want: nil,
 		},
+		{
+			name: "field read bounded by an alias of an immutable borrow",
+			src: `type Ref = &{n: number}
+			fn f<T: Ref>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an intersection with an immutable borrow",
+			src:  `fn f<T: &{n: number} & {m: string}>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an object",
+			src:  `fn f<T: {n: number}>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:48-1:51: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "destructured field bounded by a primitive",
+			src: `fn f<T: number>(p: &{x: T}) -> T {
+				val {x} = p
+				return x
+			}`,
+			want: nil,
+		},
+		{
+			name: "destructured field bound as mutable through an immutable borrow",
+			src: `fn f<T>(p: &{x: T}) -> undefined {
+				val {mut x} = p
+			}`,
+			want: []string{"2:10-2:15: cannot bind a `mut` leaf through an immutable borrow; the scrutinee must be owned or a `&mut` borrow"},
+		},
+		{
+			name: "field read bounded by an intersection that may be owned",
+			src:  `fn f<T: {n: number} & {m: string}>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:62-1:65: cannot use borrowed &T as owned T"},
+		},
+		{
+			// The walk through the bounds ends although each names the other.
+			name: "field read bounded by a parameter whose bound names it back",
+			src:  `fn f<T: U, U: T>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:6-1:10: type parameter `T` is bounded above by itself through `U`", "1:44-1:47: cannot use borrowed &T as owned T"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
