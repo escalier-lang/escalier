@@ -1703,7 +1703,7 @@ func (p *namedPrinter) printParamList(t *FuncType) []string {
 		if param.Optional {
 			opt = "?"
 		}
-		ps = append(ps, rest+paramName(param, i)+opt+": "+p.printType(param.Type))
+		ps = append(ps, rest+ParamName(param, i)+opt+": "+p.printType(param.Type))
 	}
 	if t.Inexact {
 		ps = append(ps, "...")
@@ -1892,8 +1892,16 @@ func (p *namedPrinter) lifetimeParamBinders(lps []*LifetimeParam) []string {
 
 // lifetimeParamBindersWith renders each of lps as a binder string, as lifetimeParamBinders
 // describes, with the bounds extra lists for the parameter's variable after the ones it
-// declares. A bound already declared is not repeated. A nil extra adds nothing.
+// declares. A bound already declared is not repeated. A nil extra adds nothing. A bound on an
+// Elided parameter of lps is left out, since that parameter has no name and elision gives the
+// rendered signature the same bound when it is read back.
 func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[*LifetimeVar][]*LifetimeVar) []string {
+	elided := set.NewSet[Lifetime]()
+	for _, lp := range lps {
+		if lp.Elided {
+			elided.Add(lp.Var)
+		}
+	}
 	binders := make([]string, 0, len(lps))
 	for _, lp := range lps {
 		if lp.Elided {
@@ -1902,6 +1910,9 @@ func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[
 		var rendered []string
 		seen := set.NewSet[string]()
 		add := func(b Lifetime) {
+			if elided.Contains(b) {
+				return
+			}
 			name := p.printLifetime(b)
 			if !seen.Contains(name) {
 				seen.Add(name)
@@ -1923,15 +1934,12 @@ func (p *namedPrinter) lifetimeParamBindersWith(lps []*LifetimeParam, extra map[
 	return binders
 }
 
-// ParamName renders the pattern of the i-th parameter p of a function type as the printer does.
-func ParamName(p *FuncParam, i int) string { return paramName(p, i) }
-
-// paramName renders p.Pattern. M1's only Pat concrete is IdentPat; a nil or
+// ParamName renders p.Pattern. M1's only Pat concrete is IdentPat; a nil or
 // otherwise-unknown pattern falls back to a positional name ("arg0", "arg1",
 // ...). M2's destructuring Pat concretes add their own arms here. The optional
 // `?` marker is appended by printFuncTail, not here, so callers that only want
 // the bare name (none today) stay unaffected.
-func paramName(p *FuncParam, i int) string {
+func ParamName(p *FuncParam, i int) string {
 	if s, ok := printPat(p.Pattern); ok {
 		return s
 	}
@@ -1941,7 +1949,7 @@ func paramName(p *FuncParam, i int) string {
 // printPat renders a parameter pattern in Escalier surface syntax (M4 E1). A
 // pattern carries only sub-patterns and literal values, never a Type, so it
 // renders without the namedPrinter's type context. ok=false for a nil or unknown
-// pattern, so paramName falls back to a positional name.
+// pattern, so ParamName falls back to a positional name.
 func printPat(pat Pat) (string, bool) {
 	switch p := pat.(type) {
 	case *IdentPat:

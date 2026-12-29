@@ -197,6 +197,18 @@ func TestNamedCallbackLifetimeKeepsTheSourceBorrowed(t *testing.T) {
 			errs: []string{"18:3-18:6: cannot assign to 'b.n' while it is borrowed as immutable"},
 		},
 		{
+			// The returned function may hold the input the callback type names as well.
+			name: "FunctionReturnedFromANamedInput",
+			src: `fn got(f: fn <'x>(a: &'x {n: number}, b: &{n: number}) -> fn () -> number) -> number {
+  val a = {n: 1}
+  val mut b = {n: 1}
+  val r = f(&b, &a)
+  b.n = 2
+  return r()
+}`,
+			errs: []string{"18:3-18:6: cannot assign to 'b.n' while it is borrowed as immutable"},
+		},
+		{
 			name: "FunctionReturnedAtADeclaredLowerLifetime",
 			src: `fn got(f: fn <'a: 'r, 'b: 'r, 'r>(a: &'a {n: number}, b: &'b {n: number}) -> 'r fn () -> number) -> number {
   val a = {n: 1}
@@ -242,9 +254,10 @@ fn g(s: &{n: number}) { return ap(fn (a) { return s }) }`,
 val r = ap(fn (a, b) { return fn () { return a.n + b.n } })`,
 		},
 		{
-			name: "ReturnsAFunctionHoldingANamedInput",
-			src: `declare fn ap<'x>(p: &'x {n: number}, f: fn (a: &'x {n: number}, b: &{n: number}) -> fn () -> number) -> number
-fn g(p: &{n: number}) { return ap(p, fn (a, b) { return fn () { return a.n + b.n } }) }`,
+			// The callback type does not bind 'x, so no bound of its own relates 'x to the result.
+			name: "AmbiguousReturnedFunction",
+			src:  `declare fn ap<'x>(p: &'x {n: number}, f: fn (a: &'x {n: number}, b: &{n: number}) -> fn () -> number) -> number`,
+			errs: []string{"1:86-1:101: the return type borrows from 'a' or 'b', and elision cannot tell which; write a lifetime"},
 		},
 		{
 			name: "AmbiguousReturn",
@@ -351,4 +364,41 @@ func TestNamedCallbackLifetimeRenders(t *testing.T) {
 val got = Box(1).map`)
 	require.Empty(t, messagesWithSpan(t, errs))
 	require.Equal(t, "fn <U, 'a>(f: fn (x: &'a {n: number}) -> U) -> number", values["got"])
+}
+
+// TestElidedCallbackTypeReadsBack asserts how a callback type with elided lifetimes renders, and
+// that reading the rendering back gives a type each side of which is assignable to
+// the other. Elision derives the same relations from the rendering as from the source.
+func TestElidedCallbackTypeReadsBack(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  string
+		want string
+	}{
+		{
+			name: "ReturnedBorrow",
+			typ:  "fn (a: &{n: number}) -> &{n: number}",
+			want: "fn (a: &{n: number}) -> &{n: number}",
+		},
+		{
+			name: "ReturnedFunction",
+			typ:  "fn (a: &{n: number}, b: &{n: number}) -> fn () -> number",
+			want: "fn (a: &{n: number}, b: &{n: number}) -> fn () -> number",
+		},
+		{
+			// The returned function may hold either input, whether or not 'x is written.
+			name: "ReturnedFunctionAndNamedInput",
+			typ:  "fn <'x>(a: &'x {n: number}, b: &{n: number}) -> fn () -> number",
+			want: "fn (a: &{n: number}, b: &{n: number}) -> fn () -> number",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values, _, errs := inferSource(t, "declare val got: "+tt.typ)
+			require.Empty(t, messagesWithSpan(t, errs))
+			_, _, errs = inferSource(t, "declare val a: "+tt.typ+"\ndeclare val b: "+values["got"]+"\nval c: "+tt.typ+" = b\nval d: "+values["got"]+" = a")
+			require.Empty(t, messagesWithSpan(t, errs))
+			require.Equal(t, tt.want, values["got"])
+		})
+	}
 }

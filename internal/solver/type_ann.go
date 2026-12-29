@@ -1427,7 +1427,7 @@ func (c *checker) funcAnnLifetime(ta *ast.FuncTypeAnn, lvl int) soltype.Lifetime
 	lt := c.elidedFuncLifetime(lvl)
 	// A function type a return type writes with no lifetime may hold any input.
 	if c.retLts != nil && lt != nil {
-		return c.returnFuncLifetime(lt)
+		return c.returnFuncLifetime(ta, lt)
 	}
 	return lt
 }
@@ -1513,6 +1513,7 @@ func (c *checker) resolveSignatureAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *a
 	elided := &elidedBinder{}
 	var retLts *returnLifetimes
 	if bindElided {
+		elided.named = c.signatureLifetimeParams(lvl, ta.LifetimeParams)
 		elided.params = c.elidedLifetimeParams(params, inputMark)
 		sig := &ast.FuncSig{LifetimeParams: ta.LifetimeParams, TypeParams: ta.TypeParams, Params: ta.Params, Return: ta.Return, Throws: ta.Throws}
 		retLts = newReturnLifetimes(nil, params, nil, sig, "", c.lifetimeNamesInScope(), c.impliedLts, typeParams)
@@ -1546,6 +1547,12 @@ func (c *checker) resolveSignatureAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *a
 		}
 	}
 	restoreScope()
+	// A name only the return type or the throws clause writes is interned by now.
+	for _, lp := range c.signatureLifetimeParams(lvl, ta.LifetimeParams) {
+		if elided.param(lp.Var) == nil {
+			elided.named = append(elided.named, lp)
+		}
+	}
 
 	// The annotation's own `<'a>` list is the type's binder, so a parameter written
 	// `f: fn <'a>(q: &'a T) -> &'a T` is quantified over 'a and each call of `f` binds it
@@ -1556,7 +1563,7 @@ func (c *checker) resolveSignatureAnn(scope *Scope, ta *ast.FuncTypeAnn, recv *a
 		Throws:         throws,
 		Inexact:        ta.Inexact,
 		TypeParams:     typeParams,
-		LifetimeParams: append(c.signatureLifetimeParams(lvl, ta.LifetimeParams), elided.params...),
+		LifetimeParams: elided.all(),
 	}
 	c.recordProv(t, ta, AnnotationType)
 	return t, true

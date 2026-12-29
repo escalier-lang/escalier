@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,14 +45,21 @@ type returnLifetimes struct {
 }
 
 // elidedBinder is the list of lifetime parameters, each marked Elided, that a function type
-// binds for the lifetimes it leaves out.
+// binds for the lifetimes it leaves out. It is built after the function type's parameters
+// resolve, so named holds a parameter for each name of its `<…>` list they write.
 type elidedBinder struct {
+	named  []*soltype.LifetimeParam
 	params []*soltype.LifetimeParam
 }
 
-// param returns b's parameter for lt, or nil when b binds no such lifetime.
+// all returns the function type's whole binder, the named parameters first.
+func (b *elidedBinder) all() []*soltype.LifetimeParam {
+	return slices.Concat(b.named, b.params)
+}
+
+// param returns the binder's parameter for lt, or nil when it binds no such lifetime.
 func (b *elidedBinder) param(lt soltype.Lifetime) *soltype.LifetimeParam {
-	for _, lp := range b.params {
+	for _, lp := range b.all() {
 		if soltype.Lifetime(lp.Var) == lt {
 			return lp
 		}
@@ -246,9 +254,12 @@ func (c *checker) tieToInputs(lt soltype.Lifetime) {
 
 // returnFuncLifetime returns the lifetime of a function type the return type writes with no
 // lifetime. lt is a fresh lifetime. Inside a function type's return type it is the one input
-// lifetime when there is one, or lt bound as a parameter every input outlives when the function
-// type binds each input. Otherwise it is lt tied to the inputs by tieToInputs.
-func (c *checker) returnFuncLifetime(lt soltype.Lifetime) soltype.Lifetime {
+// lifetime when there is one, or lt bound as a parameter every input outlives. When the function
+// type does not bind one of several inputs, as 'x in
+// `f: fn (a: &'x T, b: &T) -> fn () -> U` under an enclosing `<'x>`, no bound can say that input
+// outlives lt, so it reports AmbiguousReturnLifetimeError against ann once. Otherwise it is lt
+// tied to the inputs by tieToInputs.
+func (c *checker) returnFuncLifetime(ann ast.Node, lt soltype.Lifetime) soltype.Lifetime {
 	r := c.retLts
 	if r.binder == nil {
 		c.tieToInputs(lt)
@@ -260,7 +271,10 @@ func (c *checker) returnFuncLifetime(lt soltype.Lifetime) soltype.Lifetime {
 	bound := make([]*soltype.LifetimeParam, len(r.inputs))
 	for i, in := range r.inputs {
 		if bound[i] = r.binder.param(in); bound[i] == nil {
-			c.tieToInputs(lt)
+			if !r.reported {
+				r.reported = true
+				c.report(&AmbiguousReturnLifetimeError{Output: r.output, Owners: r.owners, Suggestion: "", Node: ann})
+			}
 			return lt
 		}
 	}
