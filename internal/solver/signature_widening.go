@@ -86,6 +86,12 @@ func (c *checker) snapshotWrittenLifetimes(
 			if h.input != "" {
 				held.static = c.staticAliasRef(t, lv)
 			}
+			if held.static != "" {
+				if c.leftOutLts == nil {
+					c.leftOutLts = set.NewSet[*soltype.LifetimeVar]()
+				}
+				c.leftOutLts.Add(lv)
+			}
 			w.holders[lv] = append(w.holders[lv], held)
 		}
 	}

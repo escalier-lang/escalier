@@ -154,6 +154,10 @@ type checker struct {
 	// `fn f<'a>(…)`, to its name. noteSignatureLifetimes fills it, and funcLtSources and
 	// checkCallOnlyParams read it.
 	signatureLts map[*soltype.LifetimeVar]string
+	// leftOutLts holds each lifetime an input of a signature with a body leaves out of a
+	// reference to an interface or a type alias, as `I` does in `fn f(i: I)`.
+	// snapshotWrittenLifetimes fills it, and funcLtSources reads it.
+	leftOutLts set.Set[*soltype.LifetimeVar]
 	// keeperOf maps each argument of a call to the call, the value of each assignment to the
 	// assignment, and the initializer of each annotated declaration to the declaration.
 	// inferCallArgs, inferAssign, and inferVarDeclInit fill it, funcKeptNames reads it to name

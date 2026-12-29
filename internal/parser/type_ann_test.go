@@ -507,10 +507,10 @@ func TestParseMisplacedLifetime(t *testing.T) {
 }
 
 // TestParseMemberLifetime asserts that a lifetime ahead of an object type member is accepted
-// on a method alone.
+// on a method, a getter or a setter alone.
 func TestParseMemberLifetime(t *testing.T) {
 	t.Parallel()
-	const misplaced = "a lifetime ahead of an object type member must precede a method"
+	const misplaced = "a lifetime ahead of an object type member must precede a method, a getter or a setter"
 	tests := map[string]struct {
 		input string
 		want  []string
@@ -518,7 +518,8 @@ func TestParseMemberLifetime(t *testing.T) {
 		"Method":         {input: "{'a m(&self) -> number}"},
 		"MethodNamedGet": {input: "{'a get(&self) -> number}"},
 		"Property":       {input: "{'a p: number}", want: []string{misplaced}},
-		"Getter":         {input: "{'a get x(&self) -> number}", want: []string{misplaced}},
+		"Getter":         {input: "{'a get x(&self) -> number}"},
+		"Setter":         {input: "{'a set x(&mut self, v: number)}"},
 		"CallSignature":  {input: "{'a (x: number) -> number}", want: []string{misplaced}},
 	}
 	for name, tt := range tests {

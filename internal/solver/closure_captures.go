@@ -549,8 +549,9 @@ func (c *checker) funcMovesCaptures(decl ast.Node) bool {
 // sortFuncKeptForStatic decides err, a FuncKeptForStaticError whose prov and site are set, by
 // reading where the lifetime of its source comes from, as funcLtSources finds:
 //
-//   - A source reaching only call-only parameters and signature lifetimes is reported by
-//     checkCallOnlyParams or the signature's lifetime checks, so err is dropped.
+//   - A source reaching only call-only parameters and signature lifetimes, written or left out
+//     of an interface or alias reference, is reported by checkCallOnlyParams or the signature's
+//     lifetime checks, so err is dropped.
 //   - A source reaching a closure names the closure's first borrowing capture in err.
 //   - A source reaching only closures in tentativeClosures holds a borrow only if a captured
 //     binding settles to something other than a value type. err is held back for
@@ -808,15 +809,17 @@ type funcLtSourceSet struct {
 	// tentativeClosures holds.
 	closures []*soltype.LifetimeVar
 	// other says a source was reached that is neither a closure, a call-only parameter, nor a
-	// lifetime a signature names, such as the lifetime of a declared function's result.
+	// lifetime a signature names or leaves out of an input's interface or alias reference, such
+	// as the lifetime of a declared function's result.
 	other bool
 }
 
 // funcLtSources reads where the function lifetime lt comes from. The walk follows the lifetime
 // an instantiation copied, the lifetime an extrusion proxied, and each lower bound. It stops at
 // the lifetime of a closure that borrows a capture itself, at a call-only parameter's lifetime,
-// and at a lifetime a signature names. A lifetime with no lower bound, no proxied origin, and no
-// copy left to read counts as other. 'static is no source.
+// and at a lifetime a signature names or leaves out of an input's interface or alias reference.
+// A lifetime with no lower bound, no proxied origin, and no copy left to read counts as other.
+// 'static is no source.
 func (c *checker) funcLtSources(lt soltype.Lifetime) funcLtSourceSet {
 	var out funcLtSourceSet
 	seen := set.NewSet[*soltype.LifetimeVar]()
@@ -843,7 +846,7 @@ func (c *checker) funcLtSources(lt soltype.Lifetime) funcLtSourceSet {
 			out.closures = append(out.closures, v)
 			continue
 		}
-		if _, callOnly := c.callOnlyDepth[v]; callOnly || c.isSignatureLt(v) {
+		if _, callOnly := c.callOnlyDepth[v]; callOnly || c.isSignatureLt(v) || c.leftOutLts.Contains(v) {
 			continue
 		}
 		next := slices.Clone(v.LowerBounds)

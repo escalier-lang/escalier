@@ -2451,6 +2451,7 @@ func freezeMember(
 			SelfParam: e.SelfParam,
 			Type:      coalesceKeeping(e.Type, soltype.Positive, keep, flow, keepLts),
 			Throws:    coalesceThrows(e.Throws, keep, flow, keepLts),
+			Lt:        e.Lt,
 		}
 	case *soltype.SetterElem:
 		return &soltype.SetterElem{
@@ -2460,6 +2461,7 @@ func freezeMember(
 			// A setter's written value coalesces negatively, but what the write raises
 			// flows out to the writer, so its throws position still coalesces positively.
 			Throws: coalesceThrows(e.Throws, keep, flow, keepLts),
+			Lt:     e.Lt,
 		}
 	case *soltype.MethodElem:
 		sigs := make([]*soltype.FuncType, len(e.Signatures))

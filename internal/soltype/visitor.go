@@ -120,6 +120,19 @@ func (t *FuncType) Accept(v TypeVisitor, pol Polarity) Type {
 	return v.ExitType(out, pol)
 }
 
+// acceptAccessorLifetime returns lt, the lifetime of a getter or a setter, as v rewrites it.
+// v visits it as the lifetime of an AccessorLifetime function, since a visitor rewrites a
+// lifetime only while entering or leaving the type that carries it. A nil lt is not visited.
+func acceptAccessorLifetime(lt Lifetime, v TypeVisitor, pol Polarity) Lifetime {
+	if lt == nil {
+		return nil
+	}
+	if ft, ok := AccessorLifetime(lt).Accept(v, pol).(*FuncType); ok {
+		return ft.Lt
+	}
+	return lt
+}
+
 // acceptSelfParam walks a method's receiver type contravariantly, like an ordinary
 // parameter, and returns the original *FuncParam when its type did not change. A nil
 // receiver passes through unchanged, since a static method or plain function has none.
@@ -696,10 +709,11 @@ func AcceptObjElem(e ObjTypeElem, v TypeVisitor, pol Polarity) ObjTypeElem {
 		if throws != nil {
 			throws = throws.Accept(v, pol) // covariant, like the read
 		}
-		if !selfChanged && rt == e.Type && throws == e.Throws {
+		lt := acceptAccessorLifetime(e.Lt, v, pol)
+		if !selfChanged && rt == e.Type && throws == e.Throws && lt == e.Lt {
 			return e
 		}
-		return &GetterElem{Name: e.Name, SelfParam: self, Type: rt, Throws: throws}
+		return &GetterElem{Name: e.Name, SelfParam: self, Type: rt, Throws: throws, Lt: lt}
 	case *SetterElem:
 		self, selfChanged := acceptSelfParam(e.SelfParam, v, pol) // receiver contravariant
 		pt := e.Param.Type.Accept(v, pol.Flip())                  // contravariant write
@@ -707,10 +721,11 @@ func AcceptObjElem(e ObjTypeElem, v TypeVisitor, pol Polarity) ObjTypeElem {
 		if throws != nil {
 			throws = throws.Accept(v, pol) // covariant, unlike the written value
 		}
-		if !selfChanged && pt == e.Param.Type && throws == e.Throws {
+		lt := acceptAccessorLifetime(e.Lt, v, pol)
+		if !selfChanged && pt == e.Param.Type && throws == e.Throws && lt == e.Lt {
 			return e
 		}
-		return &SetterElem{Name: e.Name, SelfParam: self, Param: e.Param.WithType(pt), Throws: throws}
+		return &SetterElem{Name: e.Name, SelfParam: self, Param: e.Param.WithType(pt), Throws: throws, Lt: lt}
 	case *MethodElem:
 		sigs, changed := acceptSignatures(e.Signatures, v, pol)
 		if !changed {

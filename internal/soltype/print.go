@@ -1279,7 +1279,7 @@ func (p *namedPrinter) printType(t Type) string {
 		parts = append(parts, args...)
 		return name + "<" + strings.Join(parts, ", ") + ">"
 	case *FuncType:
-		return p.funcLifetimePrefix(t) + "fn " + p.printFuncTail(t)
+		return p.funcLifetimePrefix(t.Lt) + "fn " + p.printFuncTail(t)
 	case *KeyofType:
 		// `keyof T`. The operand prints at
 		// precPrefix so a looser operand such as a union gets parenthesized: `keyof (A | B)`.
@@ -1478,7 +1478,7 @@ func (p *namedPrinter) printObjElem(e ObjTypeElem) string {
 		}
 		arms := make([]string, len(e.Signatures))
 		for i, sig := range e.Signatures {
-			arms[i] = p.funcLifetimePrefix(sig) + p.printObjectKey(e.Name) + opt + p.printFuncTail(sig)
+			arms[i] = p.funcLifetimePrefix(sig.Lt) + p.printObjectKey(e.Name) + opt + p.printFuncTail(sig)
 		}
 		return strings.Join(arms, "; ")
 	case *GetterElem:
@@ -1488,11 +1488,11 @@ func (p *namedPrinter) printObjElem(e ObjTypeElem) string {
 		}
 		clause := p.printThrowsClause(e.ThrowsOrNever())
 		if clause == "" {
-			return "get " + p.printObjectKey(e.Name) + "(" + recv + ") -> " + p.printType(e.Type)
+			return p.funcLifetimePrefix(e.Lt) + "get " + p.printObjectKey(e.Name) + "(" + recv + ") -> " + p.printType(e.Type)
 		}
 		// `-> R` is greedy, so a function-typed return is parenthesized once a clause
 		// follows it, the same bound printFuncBody puts on a signature's return.
-		return "get " + p.printObjectKey(e.Name) + "(" + recv + ") -> " +
+		return p.funcLifetimePrefix(e.Lt) + "get " + p.printObjectKey(e.Name) + "(" + recv + ") -> " +
 			p.printTypeMinPrec(e.Type, precUnion) + clause
 	case *SetterElem:
 		recv := ""
@@ -1510,7 +1510,7 @@ func (p *namedPrinter) printObjElem(e ObjTypeElem) string {
 		p.inParams++
 		param := p.printType(e.Param.Type)
 		p.inParams--
-		return "set " + p.printObjectKey(e.Name) + "(" + recv + name + ": " + param + ")" +
+		return p.funcLifetimePrefix(e.Lt) + "set " + p.printObjectKey(e.Name) + "(" + recv + name + ": " + param + ")" +
 			p.printThrowsClause(e.ThrowsOrNever())
 	case *ConstructorElem:
 		// A class value's constructor renders as the unnamed call signature
@@ -1581,18 +1581,18 @@ func (p *namedPrinter) refBorrowPrefix(t *RefType) string {
 	return prefix
 }
 
-// funcLifetimePrefix renders the lifetime of a function type. It returns "'a " for
-// `'a fn () -> R`, and the empty string when the lifetime elides. A function with no
-// lifetime holds no borrow, so it renders "'static " inside a parameter list and the empty
-// string elsewhere.
-func (p *namedPrinter) funcLifetimePrefix(t *FuncType) string {
-	if t.Lt == nil {
+// funcLifetimePrefix renders lt, the lifetime of a function type, a method or an accessor. It
+// returns "'a " for `'a fn () -> R`, and the empty string when the lifetime elides. A function
+// with no lifetime holds no borrow, so it renders "'static " inside a parameter list and the
+// empty string elsewhere.
+func (p *namedPrinter) funcLifetimePrefix(lt Lifetime) string {
+	if lt == nil {
 		if p.inParams > 0 {
 			return "'static "
 		}
 		return ""
 	}
-	if name := p.borrowLifetimeName(t.Lt); name != "" {
+	if name := p.borrowLifetimeName(lt); name != "" {
 		return name + " "
 	}
 	return ""

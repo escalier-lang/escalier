@@ -97,7 +97,7 @@ func TestInterfaceMergePairsAccessors(t *testing.T) {
 		}
 	`)
 	require.Empty(t, errorMessagesOf(errs))
-	require.Equal(t, "{get x() -> number, set x(value: number), ...}", types["A"])
+	require.Equal(t, "{'a get x() -> number, 'a set x(value: number), ...}", types["A"])
 }
 
 // A parent is named rather than copied, so extending it cannot change what the

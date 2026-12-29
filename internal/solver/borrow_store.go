@@ -535,23 +535,31 @@ func (w *lifetimeWalk) walkAlias(t *soltype.AliasType, base []placeSeg) {
 // walkObjElem descends an object member that names no field of its own. Four hold borrows the
 // enclosing object keeps, so each is attributed to base: a getter's value, a spread's source,
 // an index signature's value, which covers every key it admits rather than one, and the
-// lifetime of a method, which bounds what the method captured. The rest of a method's
-// signature, a setter, and a constructor name only what a call passes, so they contribute
-// nothing.
+// lifetime of a method, a getter or a setter, which bounds what its body can reach. The rest of
+// a method's signature, a setter's value, and a constructor name only what a call passes, so
+// they contribute nothing.
 func (w *lifetimeWalk) walkObjElem(elem soltype.ObjTypeElem, base []placeSeg) {
 	switch elem := elem.(type) {
 	case *soltype.GetterElem:
 		w.walk(elem.Type, base)
+		w.visitFuncLt(elem.Lt, base)
+	case *soltype.SetterElem:
+		w.visitFuncLt(elem.Lt, base)
 	case *soltype.SpreadElem:
 		w.walk(elem.Type, base)
 	case *soltype.MappedElem:
 		w.walk(elem.Value, base)
 	case *soltype.MethodElem:
 		for _, sig := range elem.Signatures {
-			if lv, ok := sig.Lt.(*soltype.LifetimeVar); ok {
-				w.visit(lv, base)
-			}
+			w.visitFuncLt(sig.Lt, base)
 		}
+	}
+}
+
+// visitFuncLt visits lt, the lifetime of a method or an accessor, at base when it is a variable.
+func (w *lifetimeWalk) visitFuncLt(lt soltype.Lifetime, base []placeSeg) {
+	if lv, ok := lt.(*soltype.LifetimeVar); ok {
+		w.visit(lv, base)
 	}
 }
 

@@ -3233,12 +3233,12 @@ func (c *Context) constrainIntoIndexSignature(sub, sup *soltype.ObjectType, supe
 	return errs
 }
 
-// constrainObjMember checks a method, getter, or setter requirement on an object super
-// against the sub's same-named member by variance: a method by its receiver-stripped
-// callable signature (first arm; overload dispatch is E1), a getter covariantly, a setter
-// contravariantly. An accessor's throws position is covariant in both cases. A property of the
-// sub fills any of the three when constrainPropIntoMember admits it. A missing member fails, and
-// so does one of any other kind.
+// constrainObjMember checks a method, getter, or setter requirement on an object super against
+// the sub's same-named member by variance: a method by its receiver-stripped callable
+// signature (first arm; overload dispatch is E1), a getter covariantly, a setter
+// contravariantly. An accessor's throws position and its lifetime are covariant in both cases.
+// A property of the sub fills any of the three when constrainPropIntoMember admits it. A
+// missing member fails, and so does one of any other kind.
 //
 // A setter requirement resolves the sub's setter half and every other requirement its
 // getter half, so a sub carrying an accessor pair satisfies both requirements whichever
@@ -3282,14 +3282,16 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 			errs := c.constrain(sg.Type, se.Type, seen, mutCtx) // covariant read
 			// What a read raises flows out to the reader, so the throws position is
 			// covariant like the read. The source may raise no more than the target admits.
-			return append(errs, c.constrain(sg.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
+			errs = append(errs, c.constrain(sg.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
+			return append(errs, c.constrain(soltype.AccessorLifetime(sg.Lt), soltype.AccessorLifetime(se.Lt), seen, mutCtx)...)
 		}
 	case *soltype.SetterElem:
 		if ss, ok := subElem.(*soltype.SetterElem); ok {
 			errs := c.constrain(se.Param.Type, ss.Param.Type, seen, mutCtx) // contravariant write
 			// The written value is contravariant, but what the write raises flows out to
 			// the writer, so the throws position stays covariant.
-			return append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
+			errs = append(errs, c.constrain(ss.ThrowsOrNever(), se.ThrowsOrNever(), seen, mutCtx)...)
+			return append(errs, c.constrain(soltype.AccessorLifetime(ss.Lt), soltype.AccessorLifetime(se.Lt), seen, mutCtx)...)
 		}
 	}
 	return []SolverError{&CannotConstrainError{Sub: sub, Super: sup, wantMember: superElem, gotMember: subElem}}
@@ -3298,16 +3300,17 @@ func (c *Context) constrainObjMember(superElem soltype.ObjTypeElem, sub, sup *so
 // boundHiddenLifetimes bounds each borrow that an instance of ct holds and target does not
 // expose. target exposes a borrow when both of these hold:
 //
-//   - The return type of one of target's methods writes a lifetime the borrow outlives.
+//   - The return type of one of target's methods, or the type of one of its getters, writes a
+//     lifetime the borrow outlives.
 //   - That lifetime is not DeclOwned, so the type of a value stored as target writes it too.
 //
 // For example, `Iterable<&'b T>` exposes what an `Array<&'a T>` holds. One method exposing the
 // borrow is enough for all of target's methods, since the lifetime is in the value's type.
 //
-// A borrow that is not exposed has to outlive the lifetime of every method target declares. A
-// method reads the instance it was called on, so it holds what the instance holds. A method with
-// no lifetime is 'static. A target with no methods bounds nothing, since only a method carries a
-// lifetime.
+// A borrow that is not exposed has to outlive the lifetime of every method, getter and setter
+// target declares. Each runs on the instance it was called on, so it holds what the instance
+// holds. One with no lifetime is 'static. A target with none of the three bounds nothing, since
+// no other member carries a lifetime.
 //
 // The borrows are the ones ct's lifetime and type arguments write. A type argument that is still
 // a type variable contributes what its lower bounds hold. body is ct's projected members.
@@ -3320,11 +3323,28 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 		return
 	}
 	exposed := newHeldLifetimeCollector()
-	// passed gathers what body's methods return where target returns a class whose type
-	// arguments can carry a borrow.
+	// passed gathers what body's methods and getters return where target returns a class whose
+	// type arguments can carry a borrow.
 	passed := newHeldLifetimeCollector()
 	var slots []soltype.Lifetime
+	addSlot := func(lt soltype.Lifetime) {
+		if lt == nil {
+			lt = soltype.Static
+		}
+		slots = append(slots, lt)
+	}
 	for _, elem := range target.Elems {
+		switch elem := elem.(type) {
+		case *soltype.GetterElem:
+			elem.Type.Accept(exposed, soltype.Positive)
+			member, _ := body.ReadMember(elem.Name)
+			if filler, ok := member.(*soltype.GetterElem); ok && classArgsCarryBorrow(elem.Type) {
+				filler.Type.Accept(passed, soltype.Positive)
+			}
+			addSlot(elem.Lt)
+		case *soltype.SetterElem:
+			addSlot(elem.Lt)
+		}
 		method, isMethod := elem.(*soltype.MethodElem)
 		if !isMethod {
 			continue
@@ -3341,11 +3361,7 @@ func (c *Context) boundHiddenLifetimes(ct *soltype.ClassType, body, target *solt
 					fill.Ret.Accept(passed, soltype.Positive)
 				}
 			}
-			if sig.Lt == nil {
-				slots = append(slots, soltype.Static)
-			} else {
-				slots = append(slots, sig.Lt)
-			}
+			addSlot(sig.Lt)
 		}
 	}
 	exposedLts, passedLts := set.FromSlice(exposed.lts), set.FromSlice(passed.lts)

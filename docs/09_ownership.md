@@ -470,10 +470,11 @@ fn setup() {
 Moving `b.click()` above `render(&count)` makes `setup` check, since `b` is no
 longer live at the render.
 
-A method in an object type has a lifetime too, written ahead of its name as in
-`{'a m(&self) -> number}`. Written without one, it takes the lifetime a `fn`
-takes in the same place. A property holding a closure that borrows fills such a
-method for as long as the borrow lives:
+A method, a getter or a setter in an object type has a lifetime too, written
+ahead of it as in `{'a m(&self) -> number}` or `{'a get v(&self) -> number}`.
+Written without one, it takes the lifetime a `fn` takes in the same place. A
+property holding a closure that borrows fills such a method for as long as the
+borrow lives:
 
 ```esc
 declare fn take(t: &{m(&self) -> number}) -> number
@@ -524,9 +525,10 @@ interface Named<'a> { 'a count(&self) -> number }   // the same type, with the l
 interface Point { x: number }                       // no lifetime, since it holds no borrow
 ```
 
-A method, a function type or a `&` that the body writes with no lifetime takes the
-declaration's. When the declaration names several lifetimes, one written with none
-is `'static`, since nothing says which one bounds it.
+A method, a getter, a setter, a function type or a `&` that the body writes with
+no lifetime takes the declaration's. When the declaration names several
+lifetimes, one written with none is `'static`, since nothing says which one
+bounds it.
 
 A reference may write the lifetime, as `Counter<'a>` or `Counter<'static>`. Left
 out, it is filled in the way a function type's is:
@@ -540,7 +542,7 @@ fn keep(c: Counter<'static>) { current = c }        // a parameter that outlives
 ```
 
 An interface or a type alias from the standard library or a `.d.ts` file has no
-lifetime of its own. Its methods and function types are `'static`.
+lifetime of its own. Its methods, accessors and function types are `'static`.
 
 ## Partial moves
 

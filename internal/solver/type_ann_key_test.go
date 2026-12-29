@@ -121,7 +121,7 @@ func TestAnnKeyNamesOneMember(t *testing.T) {
 		{
 			name:  "GetterKey",
 			src:   "val k = \"a\"\ntype T = {get [k](&self) -> number}",
-			types: map[string]string{"T": "{get a() -> number}"},
+			types: map[string]string{"T": "{'a get a() -> number}"},
 		},
 		{
 			name: "InterfaceMember",

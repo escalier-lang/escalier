@@ -808,6 +808,9 @@ func compareObjElem(a, b soltype.ObjTypeElem) int {
 		if c := compareType(a.Type, b.Type); c != 0 {
 			return c
 		}
+		if c := compareLifetime(a.Lt, b.Lt); c != 0 {
+			return c
+		}
 		// ThrowsOrNever reads both sides through the nil-is-never collapse, so two
 		// getters differing only in whether the clause was written compare equal.
 		return compareType(a.ThrowsOrNever(), b.ThrowsOrNever())
@@ -817,6 +820,9 @@ func compareObjElem(a, b soltype.ObjTypeElem) int {
 			return c
 		}
 		if c := compareType(a.Param.Type, b.Param.Type); c != 0 {
+			return c
+		}
+		if c := compareLifetime(a.Lt, b.Lt); c != 0 {
 			return c
 		}
 		return compareType(a.ThrowsOrNever(), b.ThrowsOrNever())
