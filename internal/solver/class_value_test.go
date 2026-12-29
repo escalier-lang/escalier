@@ -259,7 +259,7 @@ func TestConstructionInstantiatesTheClassBinder(t *testing.T) {
 		},
 		{
 			name: "a constructed instance reaches its methods",
-			src: `class Box<T> {
+			src: `class Box<T: ValueType> {
 				v: T,
 				read(&self) -> T { return self.v },
 			}

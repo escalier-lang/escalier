@@ -1355,7 +1355,7 @@ func TestInferClassVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Cell<T> {
 				slot: T,
-				take(&mut self) -> T { return self.slot },
+				take(&mut self) -> &T { return self.slot },
 			}
 			fn narrow(c: Cell<number | string>) -> Cell<number> { return c }
 		`)
@@ -1369,7 +1369,7 @@ func TestInferClassVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Slot<T> {
 				value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 				write(&mut self, v: T) -> undefined { return undefined },
 			}
 			fn widen(s: Slot<number>) -> Slot<number | string> { return s }
@@ -1396,7 +1396,7 @@ func TestInferClassCovariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Box<T> {
 				value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 			}
 			val wide: Box<number | string> = Box(5)
 		`)
@@ -1406,7 +1406,7 @@ func TestInferClassCovariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Box<T> {
 				value: T,
-				get item(&self) -> T { return self.value },
+				get item(&self) -> &T { return self.value },
 			}
 			val wide: Box<number | string> = Box(5)
 		`)
@@ -1588,7 +1588,7 @@ func TestInferClassMutVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Reader<T> {
 				readonly value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 			}
 			fn wide(r: &mut Reader<number | string>) -> undefined { }
 			fn narrow(r: &mut Reader<number>) -> undefined { wide(r) }
@@ -1629,7 +1629,7 @@ func TestInferClassMutVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Slot<T> {
 				value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 				write(&mut self, v: T) -> undefined { return undefined },
 			}
 			fn wide(s: &mut Slot<number | string>) -> undefined { }
@@ -1646,7 +1646,7 @@ func TestInferClassMutVariance(t *testing.T) {
 		const src = `
 			class Prop<T> {
 				readonly v: T,
-				get item(&self) -> T { return self.v },
+				get item(&self) -> &T { return self.v },
 				set item(&mut self, x: T) { },
 			}
 		`
@@ -1669,7 +1669,7 @@ func TestInferClassMutVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Box<T> {
 				value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 			}
 			fn wide(b: &mut Box<number | string>) -> undefined { }
 			fn narrow(b: &mut Box<number>) -> undefined { wide(b) }
@@ -1767,7 +1767,7 @@ func TestInferClassMutVariance(t *testing.T) {
 		_, _, errs := inferSource(t, `
 			class Box<T> {
 				value: T,
-				read(&self) -> T { return self.value },
+				read(&self) -> &T { return self.value },
 			}
 			fn wide(b: Box<number | string>) -> undefined { }
 			fn narrow(b: Box<number>) -> undefined { wide(b) }
@@ -3120,7 +3120,7 @@ func TestInferClassMethodTypeParamRendering(t *testing.T) {
 		{
 			name: "a signature mixing both binders",
 			src: `
-				class C<U> { v: U, map<T>(&self, x: T) -> [T, U] { return [x, self.v] }, }
+				class C<U: ValueType> { v: U, map<T>(&self, x: T) -> [T, U] { return [x, self.v] }, }
 				fn probe(c: C<number>) -> fn <T>(x: T) -> [T, number] { return c.map }`,
 			binding: "probe",
 			want:    "fn (c: C<number>) -> fn <T>(x: T) -> [T, number]",

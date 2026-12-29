@@ -546,7 +546,7 @@ func TestInferThrowsFromAnAccessor(t *testing.T) {
 			// while its clause, which names no class parameter, carries through unchanged.
 			name: "GenericClassGetter",
 			src: `
-				class Box<T> {
+				class Box<T: ValueType> {
 					v: T,
 					bad: boolean,
 					get item(&self) -> T throws string { if self.bad { throw "boom" } return self.v },

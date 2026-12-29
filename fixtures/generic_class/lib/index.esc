@@ -1,4 +1,4 @@
-class Box<T> {
+class Box<T: ValueType> {
     value: T,
     getValue<U>(&self, defaultValue: U) -> T | U {
         if self.value != 0 {

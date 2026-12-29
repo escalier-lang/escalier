@@ -452,6 +452,10 @@ type checker struct {
 	// unannotated parameter, and the result variable of each field read through one of those
 	// borrows. fieldReadBorrow reads a field off such a borrow as a borrow at the same lifetime.
 	readThroughVars set.Set[*soltype.TypeVarType]
+	// headTypeParams holds the type parameters of each function whose parameter patterns are
+	// being bound. They become rigid only once the whole signature is resolved, and a leaf
+	// that destructures one has to borrow it as it would a rigid parameter.
+	headTypeParams set.Set[*soltype.TypeVarType]
 	// declaredReadShapes maps the result variable of a field read through an immutable
 	// borrow to the field's declared type. Only a field declared as an object, tuple, class
 	// instance, or alias reads through such a variable. declaredField reads the fields of

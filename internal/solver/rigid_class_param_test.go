@@ -163,7 +163,7 @@ class Keyed<U> extends Bag<U> {
 			name: "AMethodMovingTheClassParameter",
 			src: `class Box<T> {
 	v: T,
-	pair<U>(&self, u: U) -> [T, U] { return [self.v, u] },
+	pair<U>(self, u: U) -> [T, U] { return [self.v, u] },
 }
 val p = Box(1).pair("s")`,
 			binding: "p",

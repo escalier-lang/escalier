@@ -380,6 +380,8 @@ func borrowOperator(mut bool) string {
 //   - A read off an owned receiver, which yields the owned field.
 //   - A read of a field declared as a borrow, which hands on the field's own borrow.
 //   - A read that ends at a value type or a function, which copies.
+//   - A read of a field typed by a type parameter, or by a union of one with value types. Each
+//     caller decides whether the parameter copies.
 //   - A read off a receiver whose shape is not statically known, which has no declared field.
 func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 	member, isMember := src.(*ast.MemberExpr)
@@ -395,7 +397,7 @@ func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 		return false, false
 	}
 	fieldT := c.expandAliasChain(prop.Type)
-	if _, fieldIsBorrow := c.borrowOfType(fieldT); fieldIsBorrow {
+	if _, fieldIsBorrow := c.borrowOfType(fieldT); fieldIsBorrow || c.lendsOnlyTypeParams(fieldT) {
 		return false, false
 	}
 	// A borrowed receiver carries a lifetime, so fieldBorrow mints none and its level
@@ -406,6 +408,18 @@ func (c *checker) fieldReadThroughBorrow(src ast.Expr) (bool, bool) {
 	// A field declared `mut` reads as `&mut` even through `&`. Writing `&mut r.f` needs a
 	// `&mut` receiver, so the written borrow takes the receiver's mutability.
 	return recvMut, true
+}
+
+// lendsOnlyTypeParams reports whether t is a type parameter, or a union with at least one and
+// whose other members are all value types.
+func (c *checker) lendsOnlyTypeParams(t soltype.Type) bool {
+	if !c.hasTypeParamMember(t) {
+		return false
+	}
+	u, isUnion := t.(*soltype.UnionType)
+	return !isUnion || !slices.ContainsFunc(u.Types, func(m soltype.Type) bool {
+		return !c.isTypeParam(m) && !isValueType(m)
+	})
 }
 
 // declaredReceiverField returns the receiver type member reads off and the field it reads,

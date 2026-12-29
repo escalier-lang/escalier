@@ -25,12 +25,12 @@ func TestAClassInstanceKeepsItsBorrowsInAnObjectType(t *testing.T) {
 	`
 	const exposed = `
 		interface Get<T> { get(&self) -> T }
-		class Cell<T> {
+		class Cell<T: &{x: number}> {
 			v: T,
 			constructor(&mut self, v: T) { self.v = v },
 			get(&self) -> T { return self.v },
 		}
-		class Pair<T, U> {
+		class Pair<T: &{x: number}, U> {
 			v: T,
 			u: U,
 			constructor(&mut self, v: T, u: U) {
