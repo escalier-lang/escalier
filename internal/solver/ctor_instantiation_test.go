@@ -52,7 +52,7 @@ func TestACtorCallBindsOneCopyOfEachClassParameter(t *testing.T) {
 // no field-variable link to follow as TestACtorCallBindsOneCopyOfEachClassParameter does.
 func TestACtorCallBindsOneCopyThroughABorrowedReceiver(t *testing.T) {
 	ctorCallBindsOneParam(t, `
-		class Box<T> {
+		class Box<T: ValueType> {
 			value: T,
 			getValue<U>(&self, d: U) -> T | U {
 				if self.value != 0 { return self.value } else { return d }

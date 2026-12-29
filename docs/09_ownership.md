@@ -759,6 +759,23 @@ value, which the borrow-phase rule permits. A function that genuinely duplicates
 an *owned* generic value is not expressible; it must be written against a
 concrete value type or take a borrow.
 
+A field typed `T` read through a borrow is a borrow of the field, so it cannot
+fill an owned `T`. The caller would otherwise own a value that an object it only
+borrowed still holds:
+
+```esc
+class Box<T> {
+    value: T,
+    take(&self) -> T { return self.value }     // error: cannot use borrowed &T as owned T
+    read(&self) -> &T { return self.value }    // lends the field
+    unwrap(self) -> T { return self.value }    // consumes the box
+}
+```
+
+A bound whose every value copies, such as `T: ValueType` or `T: &{x: number}`,
+lets `take` return `T`. An element read by index is not checked this way yet
+([#2937](https://github.com/escalier-lang/escalier/issues/2937)).
+
 ## What ownership does not cover
 
 Out of scope by design:

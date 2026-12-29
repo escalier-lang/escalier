@@ -37,7 +37,7 @@ func TestMemberObject(t *testing.T) {
 		{
 			name: "ClassInstanceWithInheritedMembers",
 			src: `
-				class Animal<T> {
+				class Animal<T: ValueType> {
 					name: T,
 					constructor(&mut self, name: T) { self.name = name },
 					speak(&self) -> T { return self.name },

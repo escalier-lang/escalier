@@ -254,11 +254,287 @@ func TestBorrowOfTypeParamIntoOwned(t *testing.T) {
 			}`,
 			want: []string{"4:12-4:13: cannot constrain T <: U"},
 		},
+		{
+			name: "field read into the same type parameter",
+			src:  `fn steal<T>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:39-1:42: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "field read through a local into the same type parameter",
+			src: `fn f<T>(p: &{x: T}) -> T {
+				val y = p.x
+				return y
+			}`,
+			want: []string{"3:12-3:13: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "field read bounded by the value types",
+			src:  `fn steal<T: ValueType>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an immutable borrow",
+			src:  `fn f<T: &{n: number}>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an immutable borrow or a primitive",
+			src:  `fn f<T: &{n: number} | number>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by a mutable borrow",
+			src:  `fn f<T: &mut {n: number}>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:53-1:56: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "field read bounded by a parameter bounded by a primitive",
+			src:  `fn f<U: number, T: U>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read as a borrow",
+			src:  `fn f<T>(p: &{x: T}) -> &T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read off a mutable borrow",
+			src:  `fn f<T>(p: &mut {x: T}) -> T { return p.x }`,
+			want: []string{"1:39-1:42: cannot use borrowed &mut T as owned T"},
+		},
+		{
+			name: "field read off a mutable borrow through a local",
+			src: `fn f<T>(p: &mut {x: T}) -> T {
+				val y = p.x
+				return y
+			}`,
+			want: []string{"3:12-3:13: cannot use borrowed &mut T as owned T"},
+		},
+		{
+			name: "field read off a mutable borrow bounded by the value types",
+			src: `fn f<T: ValueType>(p: &mut {x: T}) -> T {
+				val y = p.x
+				return y
+			}`,
+			want: nil,
+		},
+		{
+			name: "field read off a mutable borrow as a mutable borrow",
+			src:  `fn f<T>(p: &mut {x: T}) -> &mut T { return &mut p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read stored in another object",
+			src:  `fn put<T>(a: &mut {v: T}, b: &{v: T}) -> undefined { a.v = b.v }`,
+			want: []string{"1:60-1:63: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "optional field read",
+			src:  `fn f<T>(p: &{x?: T}) -> T | undefined { return p.x }`,
+			want: []string{"1:25-1:38: cannot use borrowed &T as owned T | undefined"},
+		},
+		{
+			name: "field typed by a union naming the type parameter",
+			src:  `fn f<T>(p: &{x: T | undefined}) -> T | undefined { return p.x }`,
+			want: []string{"1:36-1:49: cannot use borrowed &T as owned T | undefined"},
+		},
+		{
+			name: "destructured field",
+			src: `fn f<T>(p: &{x: T}) -> T {
+				val {x} = p
+				return x
+			}`,
+			want: []string{"3:12-3:13: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "destructured field off a mutable borrow",
+			src: `fn f<T>(p: &mut {x: T}) -> T {
+				val {x} = p
+				return x
+			}`,
+			want: []string{"3:12-3:13: cannot use borrowed &mut T as owned T"},
+		},
+		{
+			name: "destructured field in the parameter",
+			src:  `fn f<T>({x}: &{x: T}) -> T { return x }`,
+			want: []string{"1:37-1:38: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "destructured field in the parameter bounded by a primitive",
+			src:  `fn f<T: number>({x}: &{x: T}) -> T { return x }`,
+			want: nil,
+		},
+		{
+			name: "matched field",
+			src:  `fn f<T>(p: &{x: T}) -> T { return match p { {x} => x } }`,
+			want: []string{"1:35-1:55: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "field read off an owned object",
+			src:  `fn f<T>(p: {x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "method returning a field of its borrowed receiver",
+			src: `class Box<T> {
+				value: T,
+				read(&self) -> T { return self.value },
+			}`,
+			want: []string{"3:31-3:41: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "method returning a field of its owned receiver",
+			src: `class Box<T> {
+				value: T,
+				read(self) -> T { return self.value },
+			}`,
+			want: nil,
+		},
+		{
+			name: "method lending a field",
+			src: `class Box<T> {
+				value: T,
+				read(&self) -> &T { return self.value },
+			}`,
+			want: nil,
+		},
+		{
+			name: "the caller writing through the stolen value",
+			src: `fn steal<T>(p: &{x: T}) -> T { return p.x }
+			fn go() {
+				val mut a = {x: {y: 1}}
+				val mut b = steal(&a)
+				b.y = 2
+			}`,
+			want: []string{"1:39-1:42: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "a mutable borrow of a local, whose value leaves with the borrow",
+			src: `fn f<T>(x: T) -> T {
+				val mut y = x
+				return &mut y
+			}`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an alias of an immutable borrow",
+			src: `type Ref = &{n: number}
+			fn f<T: Ref>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an intersection with an immutable borrow",
+			src:  `fn f<T: &{n: number} & {m: string}>(p: &{x: T}) -> T { return p.x }`,
+			want: nil,
+		},
+		{
+			name: "field read bounded by an object",
+			src:  `fn f<T: {n: number}>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:48-1:51: cannot use borrowed &T as owned T"},
+		},
+		{
+			name: "destructured field bounded by a primitive",
+			src: `fn f<T: number>(p: &{x: T}) -> T {
+				val {x} = p
+				return x
+			}`,
+			want: nil,
+		},
+		{
+			name: "destructured field bound as mutable through an immutable borrow",
+			src: `fn f<T>(p: &{x: T}) -> undefined {
+				val {mut x} = p
+			}`,
+			want: []string{"2:10-2:15: cannot bind a `mut` leaf through an immutable borrow; the scrutinee must be owned or a `&mut` borrow"},
+		},
+		{
+			name: "field read bounded by an intersection that may be owned",
+			src:  `fn f<T: {n: number} & {m: string}>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:62-1:65: cannot use borrowed &T as owned T"},
+		},
+		{
+			// The walk through the bounds ends although each names the other.
+			name: "field read bounded by a parameter whose bound names it back",
+			src:  `fn f<T: U, U: T>(p: &{x: T}) -> T { return p.x }`,
+			want: []string{"1:6-1:10: type parameter `T` is bounded above by itself through `U`", "1:44-1:47: cannot use borrowed &T as owned T"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, errs := inferSource(t, tt.src)
 			require.Equal(t, tt.want, messagesWithSpan(t, errs))
+		})
+	}
+}
+
+// TestInferFieldReadOfTypeParam covers the return type inferred for a function that reads a
+// field typed by a type parameter through a borrow.
+func TestInferFieldReadOfTypeParam(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "immutable borrow",
+			src:  `fn f<T>(p: &{x: T}) { return p.x }`,
+			want: "fn <T, 'a>(p: &'a {x: T}) -> &'a T",
+		},
+		{
+			name: "mutable borrow",
+			src:  `fn f<T>(p: &mut {x: T}) { return p.x }`,
+			want: "fn <T, 'a>(p: &'a mut {x: T}) -> &'a mut T",
+		},
+		{
+			name: "mutable borrow, bounded by a primitive",
+			src:  `fn f<T: number>(p: &mut {x: T}) { return p.x }`,
+			want: "fn <T: number>(p: &mut {x: T}) -> T",
+		},
+		{
+			name: "optional field",
+			src:  `fn f<T>(p: &{x?: T}) { return p.x }`,
+			want: "fn <T, 'a>(p: &'a {x?: T}) -> &'a T | undefined",
+		},
+		{
+			name: "optional field off a mutable borrow",
+			src:  `fn f<T>(p: &mut {x?: T}) { return p.x }`,
+			want: "fn <T, 'a>(p: &'a mut {x?: T}) -> &'a mut T | undefined",
+		},
+		{
+			name: "destructured from a mutable borrow",
+			src: `fn f<T>(p: &mut {x: T}) {
+				val {x} = p
+				return x
+			}`,
+			want: "fn <T, 'a>(p: &'a mut {x: T}) -> &'a mut T",
+		},
+		{
+			name: "destructured optional field",
+			src: `fn f<T>(p: &{x?: T}) {
+				val {x} = p
+				return x
+			}`,
+			want: "fn <T, 'a>(p: &'a {x?: T}) -> &'a T | undefined",
+		},
+		{
+			name: "destructured optional field with a default",
+			src: `fn f<T>(p: &{x?: T}) {
+				val {x = 5} = p
+				return x
+			}`,
+			want: "fn <T, 'a>(p: &'a {x?: T}) -> &'a T | 5",
+		},
+		{
+			name: "destructured in the parameter",
+			src:  `fn f<T>({x}: &{x: T | undefined}) { return x }`,
+			want: "fn <T, 'a>({x}: &'a {x: T | undefined}) -> &'a T | undefined",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values, _, errs := inferSource(t, tt.src)
+			require.Empty(t, errs)
+			require.Equal(t, tt.want, values["f"])
 		})
 	}
 }

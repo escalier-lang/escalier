@@ -8,6 +8,7 @@ import (
 
 	"github.com/escalier-lang/escalier/internal/ast"
 	"github.com/escalier-lang/escalier/internal/printer"
+	"github.com/escalier-lang/escalier/internal/set"
 	"github.com/escalier-lang/escalier/internal/soltype"
 	"github.com/escalier-lang/escalier/internal/solver/ucs"
 )
@@ -3837,8 +3838,8 @@ func (e *OverrideFormMismatchError) Message() string {
 // so the borrow's inner can be an inference variable whose raw `t{N}` name means
 // nothing to a user. When it is, resolve it to a concrete bound so the message names
 // the actual shape — `immutable object`, not `immutable t3`. Prefer a lower bound, the
-// value that flowed in; fall back to an upper bound, then to the bare variable when it
-// carries no concrete bound. A rigid type parameter renders under its own name.
+// value that flowed in; fall back to an upper bound, then to the type parameter the variable
+// was read from, then to the bare variable. A rigid type parameter renders under its own name.
 //
 // A bound that borrows the variable itself is not resolved, since rendering it reaches
 // the same variable again. Such a bound renders the variable bare.
@@ -3847,8 +3848,31 @@ func describeBorrowInner(t soltype.Type) string {
 		if b, ok := concreteBoundOf(v); ok && !borrowsVar(b, v) {
 			return describe(b)
 		}
+		if param := typeParamBelow(v, set.NewSet[*soltype.TypeVarType]()); param != nil {
+			return describe(param)
+		}
 	}
 	return describe(t)
+}
+
+// typeParamBelow returns the first rigid type parameter reached from v through the variables
+// among its lower bounds, or nil when there is none. seen holds the variables already visited.
+func typeParamBelow(v *soltype.TypeVarType, seen set.Set[*soltype.TypeVarType]) *soltype.TypeVarType {
+	if v.Rigid != nil {
+		return v
+	}
+	if seen.Contains(v) {
+		return nil
+	}
+	seen.Add(v)
+	for _, b := range v.LowerBounds {
+		if below, isVar := b.(*soltype.TypeVarType); isVar {
+			if param := typeParamBelow(below, seen); param != nil {
+				return param
+			}
+		}
+	}
+	return nil
 }
 
 // borrowsVar reports whether t is a borrow whose inner is v.

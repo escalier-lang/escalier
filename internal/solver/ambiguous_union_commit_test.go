@@ -23,7 +23,7 @@ func TestAmbiguousUnionCommitInGenericCode(t *testing.T) {
 			// to a copy of `T | U`. The U copy there is no type the call chose.
 			name: "ClassParamReturnedIntoUnionWithMethodParam",
 			src: `
-				class Box<T> {
+				class Box<T: ValueType> {
 					value: T,
 					getValue<U>(&self, defaultValue: U) -> T | U {
 						if self.value != 0 {

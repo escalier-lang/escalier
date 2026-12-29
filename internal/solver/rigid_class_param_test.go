@@ -160,10 +160,10 @@ class Keyed<U> extends Bag<U> {
 		},
 		{
 			// A body that only moves the class's parameter around works for every instance.
-			name: "AMethodMovingTheClassParameter",
+			name: "AMethodLendingTheClassParameter",
 			src: `class Box<T> {
 	v: T,
-	pair<U>(&self, u: U) -> [T, U] { return [self.v, u] },
+	pair<U>(&self, u: U) -> [&T, U] { return [self.v, u] },
 }
 val p = Box(1).pair("s")`,
 			binding: "p",

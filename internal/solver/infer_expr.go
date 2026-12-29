@@ -622,6 +622,7 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 			restore := c.elideFuncsAs(elideFresh)
 			typeParams = c.resolveTypeParams(declScope, lvl, sig.TypeParams)
 			restore()
+			c.addHeadTypeParams(typeParams)
 		} else {
 			c.reportUnsupportedFeature(node, "TypeParam")
 		}
@@ -944,6 +945,9 @@ func (c *checker) inferFunc(scope *Scope, lvl int, sig ast.FuncSig, body *ast.Bl
 		// lower bound is rigid from below regardless, so `return 1` against `-> B` with
 		// `where number: B` is checked against the bound rather than recorded as a floor.
 		c.ctx.markTypeParamsRigid(typeParams, false)
+	}
+	for _, tp := range typeParams {
+		c.headTypeParams.Remove(tp.Var)
 	}
 	// A declaration's written signature is what its callers read, so the relations among its
 	// lifetimes are recorded before the body can add any. A closure's return type and
@@ -4513,7 +4517,8 @@ func (c *checker) valueProp(lvl int, blame ast.Node, provNode ast.Node, name str
 // readThroughVars, which reads as `fieldVar` borrowed at the receiver's lifetime.
 //
 // A field typed by a rigid type parameter `T` reads off an immutable borrow at
-// lifetime `'a` as `&'a T`.
+// lifetime `'a` as `&'a T`. Off a mutable borrow it reads as `&'a mut T`, or as `T` when a
+// bound makes every `T` a value type.
 func (c *checker) fieldReadBorrow(fieldVar *soltype.TypeVarType, recv soltype.Type, name string, lvl int) soltype.Type {
 	recvInner, recvMut, recvLt := soltype.UnwrapRef(recv)
 	prop, ok := c.declaredField(recv, name)
@@ -4579,6 +4584,31 @@ func (c *checker) addUnannotatedParamVar(v *soltype.TypeVarType) {
 		c.unannotatedParamVars = set.NewSet[*soltype.TypeVarType]()
 	}
 	c.unannotatedParamVars.Add(v)
+}
+
+// addHeadTypeParams adds the variable of each of params to headTypeParams.
+func (c *checker) addHeadTypeParams(params []*soltype.TypeParam) {
+	if c.headTypeParams == nil {
+		c.headTypeParams = set.NewSet[*soltype.TypeVarType]()
+	}
+	for _, tp := range params {
+		c.headTypeParams.Add(tp.Var)
+	}
+}
+
+// isTypeParam reports whether t is the variable of a declared type parameter, either rigid or
+// in headTypeParams.
+func (c *checker) isTypeParam(t soltype.Type) bool {
+	v, ok := t.(*soltype.TypeVarType)
+	return ok && (v.Rigid != nil || c.headTypeParams.Contains(v))
+}
+
+// hasTypeParamMember reports whether t is a type parameter or a union with one as a member.
+func (c *checker) hasTypeParamMember(t soltype.Type) bool {
+	if u, isUnion := t.(*soltype.UnionType); isUnion {
+		return slices.ContainsFunc(u.Types, c.isTypeParam)
+	}
+	return c.isTypeParam(t)
 }
 
 // addReadThroughVar adds v to readThroughVars.
@@ -4674,6 +4704,13 @@ func (c *checker) fieldBorrow(fieldType soltype.Type, readVar soltype.RefInner, 
 			return nil, false
 		}
 		return newUnion(nil, members), true
+	case *soltype.TypeVarType:
+		// A type parameter may stand for an owned value, so a borrowed receiver lends it. One
+		// bounded by a value type is copied out, as a field of that value type is.
+		if !c.isTypeParam(fieldType) || recvLt == nil || c.ctx.copiesOutOfBorrow(fieldType) {
+			return nil, false
+		}
+		return &soltype.RefType{Mut: recvMut, Lt: recvLt, Inner: fieldType}, true
 	case *soltype.ObjectType, *soltype.TupleType, *soltype.ClassType, *soltype.AliasType:
 		// A bare object/tuple field a borrowed receiver lends is read as a
 		// receiver-bounded borrow whose mutability follows the receiver (PR 14): a

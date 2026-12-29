@@ -2338,28 +2338,57 @@ func (c *Context) constrain(sub, super soltype.Type, seen *seenPairs, mutCtx boo
 // borrows either a variable in rigidReadVars or a rigid type parameter. ref must carry a
 // lifetime. handled is false for any other pair.
 //
-// A borrow of a variable in rigidReadVars fills super when the variable does. That keeps
-// `read(&self) -> T { return self.v }` checking `T` against `T`. A borrow of a rigid
-// parameter escapes into the owned parameter, so `fn steal<T>(p: &T) -> T { return p }`
-// reports a BorrowEscapeError. When the borrowed parameter does not fill super either, that
-// mismatch is reported instead. constrain copies a parameter bounded by a value type out of a
-// borrow before calling this, so `fn f<T: number>(p: &T) -> T { return p }` never reaches it.
+// Such a borrow escapes into the owned parameter, so `fn steal<T>(p: &T) -> T { return p }` and
+// `fn steal<T>(p: &{x: T}) -> T { return p.x }` report a BorrowEscapeError. A parameter whose
+// every value copies takes the borrowed value instead. When the borrowed value does not fill
+// super either, that mismatch is reported in place of the escape.
 func (c *Context) constrainBorrowIntoRigid(ref *soltype.RefType, super soltype.Type, seen *seenPairs) ([]SolverError, bool) {
 	superVar, superIsVar := super.(*soltype.TypeVarType)
 	inner, innerIsVar := ref.Inner.(*soltype.TypeVarType)
 	if !superIsVar || superVar.Rigid == nil || !innerIsVar {
 		return nil, false
 	}
-	switch {
-	case !ref.Mut && c.rigidReadVars.Contains(inner):
-		return c.constrain(inner, super, seen, false), true
-	case inner.Rigid != nil:
-		if innerErrs := c.trialUnderProbe(inner, super); hasHardError(innerErrs) {
-			return innerErrs, true
-		}
-		return []SolverError{&BorrowEscapeError{Sub: ref, Super: super}}, true
+	if inner.Rigid == nil && (ref.Mut || !c.rigidReadVars.Contains(inner)) {
+		return nil, false
 	}
-	return nil, false
+	// constrain copies a parameter bounded by a value type out of the borrow before calling
+	// this. A bound such as `T: &{x: number}` or `T: &{x: number} | number` copies as well.
+	if c.alwaysCopies(superVar, 0) {
+		return c.constrain(inner, super, seen, false), true
+	}
+	if innerErrs := c.trialUnderProbe(inner, super); hasHardError(innerErrs) {
+		return innerErrs, true
+	}
+	return []SolverError{&BorrowEscapeError{Sub: ref, Super: super}}, true
+}
+
+// alwaysCopies reports whether reading a value of type t always copies it, whichever type t's
+// parameters stand for. A value type and an immutable borrow both copy. A union copies when
+// every member does. An intersection copies when one member does, since each of its values is a
+// value of that member. A rigid type parameter copies when a declared bound does. depth counts
+// the alias expansions and bound reads so far, and the walk answers false past maxExpandDepth,
+// as copiesOutOfBorrowAt does.
+func (c *Context) alwaysCopies(t soltype.Type, depth int) bool {
+	if depth > maxExpandDepth {
+		return false
+	}
+	switch t := t.(type) {
+	case *soltype.RefType:
+		return t.Lt != nil && !t.Mut
+	case *soltype.UnionType:
+		return len(t.Types) > 0 && !slices.ContainsFunc(t.Types, func(m soltype.Type) bool {
+			return !c.alwaysCopies(m, depth)
+		})
+	case *soltype.IntersectionType:
+		return slices.ContainsFunc(t.Types, func(m soltype.Type) bool { return c.alwaysCopies(m, depth) })
+	case *soltype.AliasType:
+		return c.alwaysCopies(c.expandAlias(t), depth+1)
+	case *soltype.TypeVarType:
+		return t.Rigid != nil && slices.ContainsFunc(t.Rigid.Uppers, func(bound soltype.Type) bool {
+			return c.alwaysCopies(bound, depth+1)
+		})
+	}
+	return c.copiesOutOfBorrowAt(t, depth)
 }
 
 // isCallableShape reports whether t is one of the three shapes `function` admits: a function
@@ -2405,14 +2434,15 @@ func (c *Context) copiesOutOfBorrowAt(t soltype.Type, depth int) bool {
 		return len(t.Types) > 0
 	case *soltype.AliasType:
 		return c.copiesOutOfBorrowAt(c.expandAlias(t), depth+1)
-	case *soltype.TypeVarType, *soltype.SkolemType:
+	case *soltype.TypeVarType:
 		// Only a declared parameter has a bound that says what every instantiation is. An
-		// inference variable's upper bounds record what its uses demanded so far.
-		if v, isVar := t.(*soltype.TypeVarType); isVar && v.Rigid == nil {
-			return false
-		}
-		bound, ok := paramUpperBound(t)
-		return ok && c.copiesOutOfBorrowAt(bound, depth+1)
+		// inference variable's upper bounds, and those a body adds to a declared parameter,
+		// record what the uses demanded so far.
+		return t.Rigid != nil && slices.ContainsFunc(t.Rigid.Uppers, func(bound soltype.Type) bool {
+			return c.copiesOutOfBorrowAt(bound, depth+1)
+		})
+	case *soltype.SkolemType:
+		return t.Upper != nil && c.copiesOutOfBorrowAt(t.Upper, depth+1)
 	}
 	return isValueType(t)
 }
