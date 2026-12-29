@@ -59,18 +59,21 @@ type storeEdge struct {
 // callStoreEdges returns the store effects fn declares, one per (argument, target, path).
 //
 // A target must be a mutable borrow. A shared borrow takes no write, and an owned parameter
-// is moved into the callee, so the caller cannot read what the callee writes there. A source
-// must be a borrow too, since an owned argument is moved, which the move rules check.
+// is moved into the callee, so the caller cannot read what the callee writes there.
+//
+// A source may be a borrow or an owned parameter. Moving an owned argument does not end the
+// borrows it holds, so in `declare fn put<T>(a: &mut {v: T}, b: T) -> undefined` the call
+// `put(&mut a, &o)` stores the borrow of o in `a.v`.
 //
 // self is the receiver of the method being called, or nil for a plain call. A borrowed
 // receiver is classified the way a parameter is. As a target it is what a `&mut self` method
 // writes an argument into. As a source it is what a method drains, since a signature sharing
 // the receiver's lifetime with a `&mut` parameter's referent says the callee may write the
 // receiver's data out there. A consuming `self` or `mut self` receiver is moved into the call,
-// so it is neither, the same as an owned parameter.
+// so it is a source and not a target, the same as an owned parameter.
 //
-// Each side is classified by type kind before any type is walked, so a call over owned
-// arguments costs one pass over the parameter list and walks no type at all. Every position
+// The targets are found by type kind before any type is walked, so a call with no `&mut`
+// parameter costs one pass over the parameter list and walks no type at all. Every position
 // that is walked is walked once.
 //
 // A walk that exhausts either allowance saw only part of its type, so a shared lifetime may
@@ -79,12 +82,8 @@ type storeEdge struct {
 func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam) []storeEdge {
 	var sources, targets []int
 	classify := func(i int, t soltype.Type) {
-		ref, isRef := t.(*soltype.RefType)
-		if !isRef || ref.Lt == nil {
-			return
-		}
 		sources = append(sources, i)
-		if ref.Mut {
+		if ref, isRef := t.(*soltype.RefType); isRef && ref.Lt != nil && ref.Mut {
 			targets = append(targets, i)
 		}
 	}
@@ -123,9 +122,9 @@ func callStoreEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam)
 				out = append(out, storeEdge{arg: i, target: j, direct: true})
 				continue
 			}
-			src, isRef := storeSourceType(fn, self, i).(*soltype.RefType)
+			ownLts := borrowLifetimes(argumentType(ctx, fn, self, i))
 			for _, lv := range sourceLts[i] {
-				direct := isRef && src.Lt == soltype.Lifetime(lv)
+				direct := ownLts.Contains(lv)
 				for _, path := range sites[lv] {
 					out = append(out, storeEdge{arg: i, target: j, path: path, direct: direct})
 				}
@@ -206,14 +205,7 @@ func callReturnEdges(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam
 		add(selfIndex, self.Type, self.Type)
 	}
 	for i, p := range fn.Params {
-		own := p.Type
-		// A rest parameter receives each argument as an element of its array.
-		if p.Rest {
-			if elem, ok := ctx.restSlotElem(p.Type); ok {
-				own = elem
-			}
-		}
-		add(i, p.Type, own)
+		add(i, p.Type, argumentType(ctx, fn, self, i))
 	}
 	return out
 }
@@ -281,6 +273,18 @@ func storeSourceType(fn *soltype.FuncType, self *soltype.FuncParam, i int) solty
 		return self.Type
 	}
 	return fn.Params[i].Type
+}
+
+// argumentType returns the type of one argument the parameter at position i receives. A rest
+// parameter receives each argument as an element of its array.
+func argumentType(ctx *Context, fn *soltype.FuncType, self *soltype.FuncParam, i int) soltype.Type {
+	t := storeSourceType(fn, self, i)
+	if i != selfIndex && fn.Params[i].Rest {
+		if elem, ok := ctx.restSlotElem(t); ok {
+			return elem
+		}
+	}
+	return t
 }
 
 // storeTargetType returns the referent-carrying type at target position j.
